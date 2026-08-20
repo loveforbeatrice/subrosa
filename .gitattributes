@@ -1,0 +1,6 @@
+# Windows toplu iş dosyaları CRLF satır sonuyla saklanmalı,
+# aksi halde cmd.exe bazı komutları hatalı yorumlar.
+*.bat text eol=crlf
+
+# Kabuk betikleri her platformda LF kalmalı.
+*.sh text eol=lf

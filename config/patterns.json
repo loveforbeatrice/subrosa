@@ -1,0 +1,18 @@
+[
+  {
+    "entity_type": "IP_PORT",
+    "description": "Example rule: masks an IP and port together. Presidio alone detects only the IP, leaving the port exposed.",
+    "patterns": [
+      {
+        "name": "ip_port_pattern",
+        "regex": "\\b\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}:\\d{2,5}\\b",
+        "score": 0.9
+      }
+    ],
+    "context": [
+      "port",
+      "endpoint",
+      "adres"
+    ]
+  }
+]

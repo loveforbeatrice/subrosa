@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sub Rosa</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" type="image/png" href="/favicon.png">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-mask" viewBox="0 0 24 24"><path d="M12 3l7.5 3.2v5.4c0 4.6-3.1 8.8-7.5 10-4.4-1.2-7.5-5.4-7.5-10V6.2L12 3z"/><path d="M9.2 12.2h5.6"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 9.5A8 8 0 1 1 4 14"/><path d="M4 4.5v5h5"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></symbol>
+    <symbol id="i-rules" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5.5 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7M6.5 7l.8 12.1A1.5 1.5 0 0 0 8.8 20.5h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4.5 19.5h15"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M15.8 15.8L20 20"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19L16 8M14.5 4.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1 1-2.5zM19.5 13l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  </defs>
+</svg>
+
+<div class="shell">
+
+  <!-- ══ Rail ══ -->
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark"><img src="/mark.png" alt=""></div>
+      <span class="brand-name">Sub Rosa</span>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item is-active" data-view="mask">
+        <svg class="ic"><use href="#i-mask"/></svg><span data-i18n="nav.mask">Maskele</span>
+      </button>
+      <button class="nav-item" data-view="restore">
+        <svg class="ic"><use href="#i-restore"/></svg><span data-i18n="nav.restore">Geri dönüştür</span>
+      </button>
+      <button class="nav-item" data-view="vault">
+        <svg class="ic"><use href="#i-vault"/></svg><span data-i18n="nav.vault">Kasa</span>
+        <span class="nav-count" id="navVaultCount">0</span>
+      </button>
+      <button class="nav-item" data-view="rules">
+        <svg class="ic"><use href="#i-rules"/></svg><span data-i18n="nav.rules">Kurallar</span>
+        <span class="nav-count" id="navRulesCount">0</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="langs" id="langs"></div>
+      <div class="shortcut"><span data-i18n="shortcut.run">Çalıştır</span><kbd class="mod">⌘</kbd><kbd>↵</kbd></div>
+      <div class="shortcut"><span data-i18n="shortcut.search">Kasada ara</span><kbd class="mod">⌘</kbd><kbd>K</kbd></div>
+    </div>
+  </aside>
+
+  <!-- ══ Main ══ -->
+  <main class="main">
+
+    <!-- ── Maskele ── -->
+    <section class="view is-active" data-view="mask">
+      <header class="head">
+        <div>
+          <h1 data-i18n="mask.title">Maskele</h1>
+          <p><span data-i18n="mask.subtitle.before">Hassas alanlar geri döndürülebilir</span> <code>msk-</code> <span data-i18n="mask.subtitle.after">token'larıyla değiştirilir.</span></p>
+        </div>
+        <div class="head-actions">
+          <label class="switch">
+            <input type="checkbox" id="nerToggle">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-label"><span data-i18n="mask.ner">Kişi ve kurum adları</span><em data-i18n="mask.nerHint">İngilizce metinde güvenilir</em></span>
+          </label>
+          <button class="btn btn-primary" id="maskBtn">
+            <span data-i18n="mask.run">Maskele</span> <kbd class="mod">⌘</kbd><kbd>↵</kbd>
+          </button>
+        </div>
+      </header>
+
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="mask.input">Girdi</h2>
+            <div class="panel-head-right">
+              <span class="live" id="livePreview"><svg class="ic"><use href="#i-eye"/></svg><span id="liveText">—</span></span>
+              <button class="icon-btn" data-clear="maskInput" data-i18n-title="common.clear"><svg class="ic"><use href="#i-close"/></svg></button>
+            </div>
+          </div>
+          <div class="editor-wrap">
+            <div class="editor-mirror" id="maskMirror" aria-hidden="true"></div>
+            <textarea id="maskInput" class="editor" spellcheck="false" data-i18n-placeholder="mask.inputPlaceholder"></textarea>
+          </div>
+          <div class="panel-foot"><div class="chips" id="previewChips"></div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="mask.output">Çıktı</h2>
+            <button class="icon-btn" id="copyMasked" data-i18n-title="common.copy"><svg class="ic"><use href="#i-copy"/></svg></button>
+          </div>
+          <pre id="maskOutput" class="readout" data-i18n-empty="mask.outputEmpty"></pre>
+          <div class="panel-foot"><div class="chips" id="maskStats"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Geri dönüştür ── -->
+    <section class="view" data-view="restore">
+      <header class="head">
+        <div>
+          <h1 data-i18n="restore.title">Geri dönüştür</h1>
+          <p data-i18n="restore.subtitle">Çıktıdaki token'lar kasadaki orijinal değerlerle değiştirilir.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-primary" id="restoreBtn">
+            <span data-i18n="restore.run">Geri dönüştür</span> <kbd class="mod">⌘</kbd><kbd>↵</kbd>
+          </button>
+        </div>
+      </header>
+
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="restore.input">Token'lı metin</h2>
+            <button class="icon-btn" data-clear="restoreInput" data-i18n-title="common.clear"><svg class="ic"><use href="#i-close"/></svg></button>
+          </div>
+          <textarea id="restoreInput" class="editor" spellcheck="false" data-i18n-placeholder="restore.inputPlaceholder"></textarea>
+          <div class="panel-foot"><span id="restoreInputMeta">0 token bulundu</span></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 data-i18n="restore.output">Orijinal</h2>
+            <button class="icon-btn" id="copyRestored" title="Kopyala"><svg class="ic"><use href="#i-copy"/></svg></button>
+          </div>
+          <pre id="restoreOutput" class="readout" data-i18n-empty="restore.outputEmpty"></pre>
+          <div class="panel-foot"><span id="restoreMeta"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Kasa ── -->
+    <section class="view" data-view="vault">
+      <header class="head">
+        <div>
+          <h1 data-i18n="vault.title">Kasa</h1>
+          <p data-i18n="vault.subtitle">Token ↔ orijinal değer eşlemeleri. Geri dönüşüm bu tabloyu kullanır.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn" href="/api/lookup/export?format=csv" download><svg class="ic"><use href="#i-download"/></svg>CSV</a>
+          <a class="btn" href="/api/lookup/export?format=json" download><svg class="ic"><use href="#i-download"/></svg>JSON</a>
+          <button class="btn btn-danger" id="clearVault"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="vault.clear">Temizle</span></button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="field-search">
+          <svg class="ic"><use href="#i-search"/></svg>
+          <input type="text" id="vaultSearch" data-i18n-placeholder="vault.search" spellcheck="false">
+        </div>
+        <div class="filters" id="vaultFilters"></div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th style="width:150px" data-i18n="vault.colToken">Token</th><th style="width:165px" data-i18n="vault.colType">Veri tipi</th><th data-i18n="vault.colValue">Orijinal değer</th><th style="width:175px" data-i18n="vault.colDate">Oluşturulma</th><th style="width:74px"></th></tr>
+          </thead>
+          <tbody id="vaultBody"></tbody>
+        </table>
+        <div class="empty" id="vaultEmpty" hidden>
+          <svg class="ic"><use href="#i-vault"/></svg>
+          <p data-i18n="vault.empty">Kasa boş</p><span data-i18n="vault.emptyHint">Maskele sekmesinde bir metin işleyin.</span>
+        </div>
+      </div>
+      <div class="table-foot" id="vaultFoot"></div>
+    </section>
+
+    <!-- ── Kurallar ── -->
+    <section class="view" data-view="rules">
+      <header class="head">
+        <div>
+          <h1 data-i18n="rules.title">Kurallar</h1>
+          <p data-i18n="rules.subtitle">Kendi veri formatlarınızı tanımlayın, ekiple dosya üzerinden paylaşın.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn" href="/api/rules/export" download><svg class="ic"><use href="#i-download"/></svg><span data-i18n="rules.export">Dışa aktar</span></a>
+          <button class="btn" id="importBtn"><svg class="ic"><use href="#i-upload"/></svg><span data-i18n="rules.import">İçe aktar</span></button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden>
+        </div>
+      </header>
+
+      <div class="rules-grid">
+        <div class="col">
+          <div class="section-label"><span data-i18n="rules.defined">Tanımlı kurallar</span> <span id="rulesCount">0</span></div>
+          <div id="rulesList" class="rules-list"></div>
+        </div>
+
+        <div class="col">
+          <div class="section-label" data-i18n="rules.create">Örnekten kural türet</div>
+          <div class="card">
+            <p class="card-hint"><span data-i18n="rules.hintBefore">Hazır tiplerin kaçırdığı bir alanınız varsa birkaç örnek verin, ortak yapı çözülüp genelleştirilmiş bir kural üretilir. Örneğin</span> <code>10.20.30.40:8080</code> <span data-i18n="rules.hintAfter">gibi bir adreste IP kendiliğinden yakalanır ama port açıkta kalır — ikisini tek parça maskelemek için kural gerekir.</span></p>
+
+            <label class="field">
+              <span data-i18n="rules.name">Veri tipi adı</span>
+              <input type="text" id="ruleName" placeholder="IP_PORT" spellcheck="false">
+            </label>
+
+            <label class="field">
+              <span><span data-i18n="rules.examples">Örnek değerler</span> <em data-i18n="rules.examplesHint">her satıra bir tane · ne kadar çeşitli olursa o kadar iyi genelleşir</em></span>
+              <textarea id="ruleExamples" rows="5" spellcheck="false" placeholder="10.20.30.40:8080&#10;192.168.1.55:9090&#10;172.16.4.2:5432"></textarea>
+            </label>
+
+            <button class="btn btn-ghost" id="inferBtn"><svg class="ic"><use href="#i-wand"/></svg><span data-i18n="rules.infer">Kural türet</span></button>
+
+            <div id="inferResult" hidden>
+              <div class="divider"></div>
+              <div class="section-label" data-i18n="rules.inferred">Türetilen kural</div>
+              <pre class="regex" id="inferRegex"></pre>
+              <div id="inferMatches" class="matches"></div>
+              <button class="btn btn-primary" id="saveRuleBtn" style="width:100%"><svg class="ic"><use href="#i-check"/></svg><span data-i18n="rules.save">Kaydet ve etkinleştir</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div class="scrim" id="scrim" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-icon"><svg class="ic"><use href="#i-alert"/></svg></div>
+    <h3 id="modalTitle"></h3>
+    <p id="modalBody"></p>
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel" data-i18n="common.cancel">Vazgeç</button>
+      <button class="btn btn-danger" id="modalConfirm" data-i18n="common.confirm">Onayla</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="/i18n.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

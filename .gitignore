@@ -1,0 +1,19 @@
+# Sanal ortam ve derlenmiş dosyalar
+venv/
+__pycache__/
+*.py[cod]
+
+# Kasa: gerçek hassas verilerin orijinallerini tutar — ASLA commit edilmemeli.
+# Klasör gerektiğinde masking/store.py tarafından oluşturulur.
+data/
+
+# Dışa aktarılmış kasa dosyaları da orijinal değerleri içerir.
+lookup_table.csv
+lookup_table.json
+
+# İşletim sistemi
+.DS_Store
+
+# Editör
+.vscode/
+.idea/
