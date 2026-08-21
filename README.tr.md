@@ -89,6 +89,52 @@ Maskele sekmesinde metin yazılırken tespit edilen alanlar canlı olarak vurgul
 Kısayollar: `Ctrl`+`Enter` çalıştırır, `Ctrl`+`K` kasada aramayı açar. macOS'ta `Ctrl`
 yerine `⌘` kullanılır.
 
+### Tespitleri düzeltme
+
+Tespit her zaman isabetli olmayacağı için maskelemeden önce düzeltilebilir. Bulunan her
+değer girdinin altında bir etiket olarak görünür:
+
+- **Etikete tıklayarak** o değeri maskeleme dışında bırakırsınız; üstü çizili kalır ve atlanır.
+- **Metinden bir parça seçip "Seçileni maskele"** diyerek tespit edilmemiş bir değeri
+  eklersiniz. Etiketine yeniden tıklamak bu eklemeyi geri alır.
+
+Düzeltmeler konuma değil değere uygulanır: bir adresi hariç tuttuğunuzda metindeki tüm
+geçişleri atlanır. Önizleme ile maskeleme aynı tespit yolunu kullandığından, vurgulanmış
+olarak gördüğünüz alanlar birebir maskelenen alanlardır.
+
+---
+
+## Komut satırı
+
+Aynı motor ve aynı kasa terminalden de kullanılabilir; arayüzde maskelenmiş bir değer
+komut satırında da aynı token'a sahiptir.
+
+```bash
+cat app.log | ./subrosa mask > masked.log     # dosyayı maskele
+./subrosa unmask < cevap.txt                  # yapay zekâ cevabını geri çevir
+./subrosa mask --stats < app.log              # özeti stderr'e yaz
+./subrosa mask --json < app.log               # maskeli metin ve istatistik JSON olarak
+```
+
+Arayüzdeki elle düzeltmeler burada da geçerlidir:
+
+```bash
+./subrosa mask --exclude 10.0.0.1 --include SIPARIS-4821 < app.log
+```
+
+Kasa ve kurallar da aynı şekilde yönetilir:
+
+```bash
+./subrosa vault list --format csv
+./subrosa vault clear --yes
+./subrosa rules list
+./subrosa rules infer AC-12345 AC-67890      # türetilen deseni yazdırır
+./subrosa rules import ekip-kurallari.json
+```
+
+Sarmalayıcı betik olmadan `venv/bin/python -m masking …` (Windows'ta
+`venv\Scripts\python -m masking …`) kullanılabilir.
+
 ---
 
 ## Tespit kapsamı
@@ -186,9 +232,18 @@ Arayüzün kullandığı uç noktalar dışarıdan da çağrılabilir.
 
 - Kişi ve kurum adı tespiti yalnızca İngilizce metinde güvenilirdir.
 - Kurallar arayüzden düzenlenemez; değiştirmek için silinip yeniden oluşturulmaları gerekir.
-- Önizlemede yanlış tespit edilen bir alan elle kapsam dışına alınamaz.
+- İçe aktarılan kural dosyalarındaki düzenli ifadeler güvenlik açısından denetlenmez.
 
 ---
+
+## Geliştirme
+
+```bash
+venv/bin/python -m pip install -r requirements-dev.txt
+venv/bin/python -m pytest
+```
+
+Testler geçici bir kasa üzerinde çalışır, kendi verinize dokunmaz.
 
 ## Katkı
 

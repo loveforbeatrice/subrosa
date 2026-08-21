@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer import AnalyzerEngine, RecognizerResult
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import PhoneRecognizer
 from presidio_anonymizer import AnonymizerEngine
@@ -70,23 +70,65 @@ RELIABLE_ENTITIES = [
 NER_ENTITIES = ["PERSON", "ORGANIZATION", "LOCATION"]
 
 
+MANUAL_ENTITY = "MANUAL"
+
+
 def _custom_entity_types() -> list[str]:
     return [r.supported_entities[0] for r in load_custom_recognizers()]
 
 
-def analyze_spans(
+def _manual_spans(text: str, include: list | None) -> list[RecognizerResult]:
+    """Kullanıcının elle 'bunu da maskele' dediği değerlerin metindeki tüm geçişleri.
+
+    Bir değer birden çok yerde geçiyorsa hepsi işaretlenir; aynı değer aynı token'ı
+    alacağı için metnin tutarlılığı korunur.
+    """
+    spans: list[RecognizerResult] = []
+    for item in include or []:
+        if isinstance(item, dict):
+            needle = (item.get("text") or "").strip()
+            entity_type = (item.get("entity_type") or MANUAL_ENTITY).upper()
+        else:
+            needle, entity_type = str(item).strip(), MANUAL_ENTITY
+        if not needle:
+            continue
+
+        start = 0
+        while (index := text.find(needle, start)) != -1:
+            spans.append(RecognizerResult(entity_type, index, index + len(needle), 1.0))
+            start = index + len(needle)
+    return spans
+
+
+def _resolve_overlaps(candidates: list[RecognizerResult], seeded: list[RecognizerResult] | None = None):
+    """Çakışan tespitlerden birini seçer: önce skor, sonra uzunluk kazanır.
+
+    `seeded` önceden yerleştirilmiş (manuel) alanlardır; onlarla çakışan hiçbir
+    otomatik tespit kabul edilmez.
+    """
+    kept: list[RecognizerResult] = list(seeded or [])
+    ordered = sorted(candidates, key=lambda r: (-r.score, -(r.end - r.start), r.start))
+    for candidate in ordered:
+        if any(candidate.start < k.end and k.start < candidate.end for k in kept):
+            continue
+        kept.append(candidate)
+    kept.sort(key=lambda r: r.start)
+    return kept
+
+
+def detect(
     text: str,
     language: str = "en",
     entities: list[str] | None = None,
     score_threshold: float = 0.5,
     include_ner: bool = False,
-) -> list[dict]:
-    """Metni yalnızca analiz eder; token üretmez, kasaya hiçbir şey yazmaz.
+    exclude: list[str] | None = None,
+    include: list | None = None,
+) -> list[RecognizerResult]:
+    """Metindeki maskelenecek alanları belirler; çakışmalar çözülmüş hâlde döner.
 
-    Önizleme için kullanılır: kullanıcı 'Maskele'ye basmadan önce neyin
-    yakalandığını görebilsin. Çakışan tespitler (ör. e-posta içindeki alan adının
-    ayrıca URL sanılması) maskeleme sonucuyla aynı görünsün diye burada da
-    ayıklanır: yüksek skorlu ve uzun olan kazanır.
+    Önizleme ile maskeleme aynı bu fonksiyonu kullanır — kullanıcının önizlemede
+    gördüğü ile maskelenen alanların birebir aynı olmasını bu garanti eder.
     """
     if entities is None:
         entities = RELIABLE_ENTITIES + _custom_entity_types()
@@ -100,47 +142,37 @@ def analyze_spans(
         score_threshold=score_threshold,
     )
 
-    ordered = sorted(results, key=lambda r: (-r.score, -(r.end - r.start), r.start))
-    kept: list = []
-    for candidate in ordered:
-        if any(candidate.start < k.end and k.start < candidate.end for k in kept):
-            continue
-        kept.append(candidate)
+    if exclude:
+        skipped = set(exclude)
+        results = [r for r in results if text[r.start : r.end] not in skipped]
 
-    kept.sort(key=lambda r: r.start)
+    # Manuel alanlar önce yerleşir ve çakıştıkları otomatik tespitleri geçersiz kılar.
+    manual = _resolve_overlaps(_manual_spans(text, include))
+    return _resolve_overlaps(results, seeded=manual)
+
+
+def analyze_spans(text: str, **kwargs) -> list[dict]:
+    """Metni yalnızca analiz eder; token üretmez, kasaya hiçbir şey yazmaz."""
     return [
-        {"start": r.start, "end": r.end, "entity_type": r.entity_type, "score": round(r.score, 2)}
-        for r in kept
+        {
+            "start": r.start,
+            "end": r.end,
+            "entity_type": r.entity_type,
+            "score": round(r.score, 2),
+            "text": text[r.start : r.end],
+        }
+        for r in detect(text, **kwargs)
     ]
 
 
-def mask_with_stats(
-    text: str,
-    language: str = "en",
-    entities: list[str] | None = None,
-    score_threshold: float = 0.5,
-    include_ner: bool = False,
-) -> tuple[str, dict[str, int]]:
-    if entities is None:
-        entities = RELIABLE_ENTITIES + _custom_entity_types()
-        if include_ner:
-            entities = entities + NER_ENTITIES
-
-    results = _analyzer.analyze(
-        text=text,
-        language=language,
-        entities=entities,
-        score_threshold=score_threshold,
-    )
+def mask_with_stats(text: str, **kwargs) -> tuple[str, dict[str, int]]:
+    results = detect(text, **kwargs)
     anonymized = _anonymizer.anonymize(
         text=text,
         analyzer_results=results,
         operators={"DEFAULT": OperatorConfig("mask_token", {})},
     )
 
-    # İstatistikleri ham tespitlerden değil, gerçekten değiştirilen alanlardan say:
-    # Presidio çakışan tespitleri (ör. e-posta içindeki alan adını URL sanması) birleştirir,
-    # bu yüzden ham sonuç sayısı çıktıdaki token sayısından fazla olabilir.
     stats: dict[str, int] = {}
     for item in anonymized.items:
         stats[item.entity_type] = stats.get(item.entity_type, 0) + 1
@@ -148,16 +180,8 @@ def mask_with_stats(
     return anonymized.text, stats
 
 
-def mask(
-    text: str,
-    language: str = "en",
-    entities: list[str] | None = None,
-    score_threshold: float = 0.5,
-    include_ner: bool = False,
-) -> str:
-    masked_text, _ = mask_with_stats(
-        text, language=language, entities=entities, score_threshold=score_threshold, include_ner=include_ner
-    )
+def mask(text: str, **kwargs) -> str:
+    masked_text, _ = mask_with_stats(text, **kwargs)
     return masked_text
 
 

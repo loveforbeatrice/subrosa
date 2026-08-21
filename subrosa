@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Sub Rosa komut satırı sarmalayıcısı — proje içindeki sanal ortamı kullanır.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [ ! -x venv/bin/python ]; then
+  echo "Kurulum bulunamadı. Önce ./setup.sh çalıştırın." >&2
+  exit 1
+fi
+
+exec venv/bin/python -m masking "$@"

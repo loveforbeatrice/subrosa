@@ -86,8 +86,54 @@ While you type on the Mask tab, detected fields are highlighted live. No tokens 
 generated and nothing is written to the vault during this preview; that happens only when
 masking is actually run.
 
+### Correcting the detections
+
+Detection is not always right, so it can be corrected before masking. Every detected value
+appears as a chip below the input:
+
+- **Click a chip** to leave that value unmasked; it stays struck through and is skipped.
+- **Select text and press "Mask selection"** to mask something that was not detected.
+  Click its chip again to undo.
+
+Corrections apply to the value, not to one position: excluding an address skips every
+occurrence of it in the text. Because preview and masking use the same detection pass, what
+you see highlighted is exactly what gets masked.
+
 Shortcuts: `Ctrl`+`Enter` runs, `Ctrl`+`K` opens vault search. On macOS use `⌘` instead of
 `Ctrl`.
+
+---
+
+## Command line
+
+The same engine and the same vault are available from a terminal, so a value masked in the
+interface has the same token on the command line.
+
+```bash
+cat app.log | ./subrosa mask > masked.log     # mask a file
+./subrosa unmask < response.txt               # restore an AI response
+./subrosa mask --stats < app.log              # print a summary to stderr
+./subrosa mask --json < app.log               # masked text plus statistics as JSON
+```
+
+The manual corrections available in the interface work here too:
+
+```bash
+./subrosa mask --exclude 10.0.0.1 --include ORDER-4821 < app.log
+```
+
+Vault and rules can be managed the same way:
+
+```bash
+./subrosa vault list --format csv
+./subrosa vault clear --yes
+./subrosa rules list
+./subrosa rules infer AC-12345 AC-67890      # print the derived pattern
+./subrosa rules import team-rules.json
+```
+
+On Windows, or without the wrapper script, use `venv/bin/python -m masking …`
+(`venv\Scripts\python -m masking …` on Windows).
 
 ---
 
@@ -187,9 +233,18 @@ The endpoints used by the interface can also be called directly.
 
 - Person and organisation name detection is only reliable in English text.
 - Rules cannot be edited from the interface; they must be deleted and recreated to change.
-- A field wrongly picked up in the preview cannot be excluded by hand.
+- Regular expressions in imported rule files are not checked for safety.
 
 ---
+
+## Development
+
+```bash
+venv/bin/python -m pip install -r requirements-dev.txt
+venv/bin/python -m pytest
+```
+
+The tests run against a temporary vault, so your own data is untouched.
 
 ## Contributing
 

@@ -88,6 +88,7 @@
           <div class="panel-head">
             <h2 data-i18n="mask.input">Girdi</h2>
             <div class="panel-head-right">
+              <button class="btn-mini" id="addSelection" disabled data-i18n="mask.addSelection">Seçileni maskele</button>
               <span class="live" id="livePreview"><svg class="ic"><use href="#i-eye"/></svg><span id="liveText">—</span></span>
               <button class="icon-btn" data-clear="maskInput" data-i18n-title="common.clear"><svg class="ic"><use href="#i-close"/></svg></button>
             </div>
@@ -137,7 +138,7 @@
         <div class="panel">
           <div class="panel-head">
             <h2 data-i18n="restore.output">Orijinal</h2>
-            <button class="icon-btn" id="copyRestored" title="Kopyala"><svg class="ic"><use href="#i-copy"/></svg></button>
+            <button class="icon-btn" id="copyRestored" data-i18n-title="common.copy"><svg class="ic"><use href="#i-copy"/></svg></button>
           </div>
           <pre id="restoreOutput" class="readout" data-i18n-empty="restore.outputEmpty"></pre>
           <div class="panel-foot"><span id="restoreMeta"></span></div>

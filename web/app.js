@@ -3,7 +3,8 @@
 const $  = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const TOKEN_RE = /msk-\d{7,10}/g;
+// Tip etiketi isteğe bağlı eşleşir; eski msk-1023845 biçimi de tanınır.
+const TOKEN_RE = /msk-(?:[a-z0-9_]+-)?\d{7,10}/g;
 
 const state = {
   view: 'mask',
@@ -12,7 +13,21 @@ const state = {
   filters: new Set(),
   search: '',
   inferred: null,
+  // Kullanıcının tespitler üzerinde yaptığı elle düzeltmeler. Konum değil değer
+  // tutulur; böylece aynı değerin metindeki tüm geçişleri birlikte davranır.
+  exclude: new Set(),
+  manual: new Set(),
 };
+
+/** Önizleme ve maskeleme isteklerinin ortak gövdesi — ikisi aynı sonucu vermeli. */
+function maskPayload(text) {
+  return {
+    text,
+    include_ner: $('#nerToggle').checked,
+    exclude: [...state.exclude],
+    include: [...state.manual].map((value) => ({ text: value, entity_type: 'MANUAL' })),
+  };
+}
 
 /* ── Yardımcılar ─────────────────────────────────────── */
 
@@ -28,7 +43,12 @@ async function api(path, options = {}) {
   });
   if (!res.ok) {
     let detail = t('error.request', { status: res.status });
-    try { detail = (await res.json()).detail || detail; } catch { /* gövde JSON değil */ }
+    try {
+      // Sunucu dile bağımlı metin değil, sabit bir hata kodu döndürür
+      // (ör. "err.emptyText"); çeviriyi istemci yapar.
+      const code = (await res.json()).detail;
+      if (code) detail = t(code);
+    } catch { /* gövde JSON değil */ }
     throw new Error(detail);
   }
   return res.status === 204 ? null : res.json();
@@ -127,27 +147,55 @@ async function runPreview() {
   const seq = ++previewSeq;
   live.classList.add('is-busy');
 
+  // Metinde artık bulunmayan elle işaretlemeler birikmesin.
+  for (const value of [...state.manual]) if (!text.includes(value)) state.manual.delete(value);
+  for (const value of [...state.exclude]) if (!text.includes(value)) state.exclude.delete(value);
+
   try {
     const { spans } = await api('/api/preview', {
       method: 'POST',
-      body: JSON.stringify({ text, include_ner: $('#nerToggle').checked }),
+      body: JSON.stringify(maskPayload(text)),
     });
     if (seq !== previewSeq) return; // daha yeni bir istek var, bu sonucu at
 
     renderMirror(text, spans);
-
-    const counts = spans.reduce((acc, s) => {
-      acc[s.entity_type] = (acc[s.entity_type] || 0) + 1;
-      return acc;
-    }, {});
-    $('#previewChips').innerHTML = Object.entries(counts)
-      .map(([type, n]) => `<span class="chip">${esc(type)}<b>${n}</b></span>`).join('');
+    renderPreviewChips(spans);
 
     live.className = spans.length ? 'live is-hot' : 'live';
     $('#liveText').textContent = spans.length ? t('mask.liveFields', { n: spans.length }) : t('mask.liveClean');
   } catch {
     if (seq === previewSeq) { live.className = 'live'; $('#liveText').textContent = '—'; }
   }
+}
+
+/** Tespit edilen her değer için tıklanabilir bir etiket üretir.
+ *
+ *  Tıklama davranışı: otomatik bulunmuş bir değer hariç tutulur, hariç tutulmuş
+ *  bir değer geri alınır, elle eklenmiş bir değer listeden çıkarılır. Böylece
+ *  yanlış tespitler ve gözden kaçanlar metne dokunmadan düzeltilebilir.
+ */
+function renderPreviewChips(spans) {
+  const seen = new Map();
+  for (const span of spans) {
+    const value = span.text;
+    if (!seen.has(value)) seen.set(value, { type: span.entity_type, count: 0 });
+    seen.get(value).count += 1;
+  }
+
+  const short = (value) => (value.length > 22 ? `${value.slice(0, 21)}…` : value);
+
+  const detected = [...seen.entries()].map(([value, info]) => {
+    const manual = state.manual.has(value);
+    return `<button class="chip ${manual ? 'is-manual' : ''}" data-chip="${esc(value)}"
+      title="${esc(manual ? t('mask.chipRemove') : t('mask.chipSkip'))}"
+    >${esc(info.type)} <em>${esc(short(value))}</em>${info.count > 1 ? `<b>${info.count}</b>` : ''}</button>`;
+  });
+
+  const excluded = [...state.exclude].map((value) =>
+    `<button class="chip is-off" data-chip="${esc(value)}" title="${esc(t('mask.chipRestore'))}"
+    ><em>${esc(short(value))}</em></button>`);
+
+  $('#previewChips').innerHTML = [...detected, ...excluded].join('');
 }
 
 function schedulePreview() {
@@ -170,7 +218,7 @@ async function runMask() {
   try {
     const { masked, stats } = await api('/api/mask', {
       method: 'POST',
-      body: JSON.stringify({ text, include_ner: $('#nerToggle').checked }),
+      body: JSON.stringify(maskPayload(text)),
     });
 
     $('#maskOutput').innerHTML = highlightTokens(masked);
@@ -294,7 +342,7 @@ function renderRules() {
           <button class="icon-btn" data-del="${esc(r.entity_type)}" title="${esc(t('rules.delete'))}">${icon('i-trash')}</button>
         </div>
         <pre class="regex">${esc(r.patterns[0].regex)}</pre>
-        ${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}
+        <p class="rule-desc">${esc(r.description || t('rules.derived'))}</p>
       </div>`).join('')
     : `<div class="empty">${icon('i-rules')}<p>${esc(t('rules.none'))}</p><span>${esc(t('rules.noneHint'))}</span></div>`;
 }
@@ -511,6 +559,46 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/* ── Elle işaretleme ─────────────────────────────────── */
+
+$('#previewChips').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-chip]');
+  if (!chip) return;
+  const value = chip.dataset.chip;
+
+  if (state.manual.has(value)) {
+    state.manual.delete(value);          // elle eklenmişti, geri al
+  } else if (state.exclude.has(value)) {
+    state.exclude.delete(value);         // hariç tutulmuştu, yeniden maskele
+  } else {
+    state.exclude.add(value);            // otomatik bulunmuştu, atla
+    toast(t('mask.selectionExcluded', { value }));
+  }
+  runPreview();
+});
+
+/* Metinde bir şey seçiliyken düğme etkinleşir; tıklanınca o değer elle eklenir. */
+function refreshSelectionButton() {
+  const input = $('#maskInput');
+  const selected = input.value.slice(input.selectionStart, input.selectionEnd).trim();
+  $('#addSelection').disabled = selected.length < 2;
+}
+
+['select', 'keyup', 'mouseup', 'input', 'focus'].forEach((event) =>
+  $('#maskInput').addEventListener(event, refreshSelectionButton));
+
+$('#addSelection').addEventListener('click', () => {
+  const input = $('#maskInput');
+  const selected = input.value.slice(input.selectionStart, input.selectionEnd).trim();
+  if (selected.length < 2) return;
+
+  state.exclude.delete(selected);
+  state.manual.add(selected);
+  toast(t('mask.selectionAdded', { value: selected }));
+  refreshSelectionButton();
+  runPreview();
+});
+
 /* ── Dil ─────────────────────────────────────────────── */
 
 function renderLangSwitcher() {
@@ -529,11 +617,17 @@ $('#langs').addEventListener('click', (e) => {
 document.addEventListener('languagechange', () => {
   renderLangSwitcher();
   applyModifierKeyLabels();
+  applyDropLabel();
   renderVault();
   renderRules();
   runPreview();
   $('#restoreInput').dispatchEvent(new Event('input'));
 });
+
+/* Sürükle-bırak katmanının metni CSS'te content: attr(...) ile okunur. */
+function applyDropLabel() {
+  document.body.dataset.dropLabel = t('dropzone');
+}
 
 /* ── Başlangıç ───────────────────────────────────────── */
 
@@ -549,6 +643,7 @@ function applyModifierKeyLabels() {
 
 applyStaticTranslations();
 applyModifierKeyLabels();
+applyDropLabel();
 renderLangSwitcher();
 
 refreshCounts();

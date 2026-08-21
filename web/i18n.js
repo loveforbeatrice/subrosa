@@ -30,6 +30,12 @@ const TRANSLATIONS = {
     'mask.noDetection': 'Tanınan bir veri tipi bulunamadı',
     'mask.liveClean': 'temiz',
     'mask.liveFields': '{n} alan',
+    'mask.addSelection': 'Seçileni maskele',
+    'mask.chipSkip': 'Bunu maskeleme',
+    'mask.chipRestore': 'Yeniden maskele',
+    'mask.chipRemove': 'Elle eklemeyi kaldır',
+    'mask.selectionAdded': 'Elle eklendi: {value}',
+    'mask.selectionExcluded': 'Artık maskelenmeyecek: {value}',
 
     'restore.title': 'Geri dönüştür',
     'restore.subtitle': "Çıktıdaki token'lar kasadaki orijinal değerlerle değiştirilir.",
@@ -111,7 +117,15 @@ const TRANSLATIONS = {
     'dialog.importOverwrite': 'Üzerine yaz',
 
     'dropzone': 'Kural dosyasını bırakın',
+    'rules.derived': 'Örneklerden türetildi',
+
     'error.request': 'İstek başarısız ({status})',
+    'err.emptyText': 'Metin boş olamaz',
+    'err.tokenNotFound': 'Token bulunamadı',
+    'err.needExample': 'En az bir örnek gerekli',
+    'err.needName': 'Veri tipi adı gerekli',
+    'err.badMode': 'Geçersiz içe aktarma modu',
+    'err.badRuleFile': "Geçersiz kural dosyası: 'entity_type' ve 'patterns' alanları gerekli",
   },
 
   en: {
@@ -140,6 +154,12 @@ const TRANSLATIONS = {
     'mask.noDetection': 'No recognised data types found',
     'mask.liveClean': 'clean',
     'mask.liveFields': '{n} fields',
+    'mask.addSelection': 'Mask selection',
+    'mask.chipSkip': 'Do not mask this',
+    'mask.chipRestore': 'Mask this again',
+    'mask.chipRemove': 'Remove manual entry',
+    'mask.selectionAdded': 'Added manually: {value}',
+    'mask.selectionExcluded': 'No longer masked: {value}',
 
     'restore.title': 'Restore',
     'restore.subtitle': 'Tokens in the text are replaced with the original values from the vault.',
@@ -221,7 +241,15 @@ const TRANSLATIONS = {
     'dialog.importOverwrite': 'Overwrite',
 
     'dropzone': 'Drop the rule file',
+    'rules.derived': 'Derived from examples',
+
     'error.request': 'Request failed ({status})',
+    'err.emptyText': 'The text cannot be empty',
+    'err.tokenNotFound': 'Token not found',
+    'err.needExample': 'At least one example is required',
+    'err.needName': 'A data type name is required',
+    'err.badMode': 'Invalid import mode',
+    'err.badRuleFile': "Invalid rule file: 'entity_type' and 'patterns' fields are required",
   },
 };
 

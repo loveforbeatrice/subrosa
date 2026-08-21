@@ -17,3 +17,7 @@ lookup_table.json
 # Editör
 .vscode/
 .idea/
+
+# test ve derleme artıkları
+.pytest_cache/
+__pycache__/

@@ -11,7 +11,37 @@ from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "lookup.db"
 
-TOKEN_RE = re.compile(r"msk-\d{7,10}")
+# Token biçimi: msk-<tip>-<sayı>, ör. msk-ip-1023845
+#
+# Tip parçası yapay zekânın metni anlamasını sağlar: aksi hâlde bir cümledeki IP,
+# e-posta ve telefon birbirinden ayırt edilemeyen opak dizgelere dönüşür ve model
+# neyin ne olduğunu kaybeder.
+#
+# Tip parçası isteğe bağlı olarak eşleşir; böylece bu değişiklikten önce üretilmiş
+# msk-1023845 biçimindeki token'lar da çözülmeye devam eder.
+TOKEN_RE = re.compile(r"msk-(?:[a-z0-9_]+-)?\d{7,10}")
+
+# Uzun ve teknik entity adları yerine kısa, okunur karşılıklar.
+_TYPE_SLUGS = {
+    "CREDIT_CARD": "card",
+    "CRYPTO": "crypto",
+    "EMAIL_ADDRESS": "mail",
+    "IBAN_CODE": "iban",
+    "IP_ADDRESS": "ip",
+    "LOCATION": "loc",
+    "ORGANIZATION": "org",
+    "PERSON": "person",
+    "PHONE_NUMBER": "tel",
+    "URL": "url",
+}
+
+
+def type_slug(entity_type: str) -> str:
+    """Entity adını token içinde kullanılabilecek kısa bir etikete çevirir."""
+    if entity_type in _TYPE_SLUGS:
+        return _TYPE_SLUGS[entity_type]
+    slug = re.sub(r"[^a-z0-9]+", "_", (entity_type or "").lower()).strip("_")
+    return slug[:16] or "data"
 
 
 @contextmanager
@@ -41,9 +71,10 @@ def init_db():
         )
 
 
-def _generate_token(conn) -> str:
+def _generate_token(conn, entity_type: str) -> str:
+    slug = type_slug(entity_type)
     while True:
-        candidate = f"msk-{random.randint(10_000_00, 99_999_99)}"
+        candidate = f"msk-{slug}-{random.randint(10_000_00, 99_999_99)}"
         exists = conn.execute(
             "SELECT 1 FROM mappings WHERE token = ?", (candidate,)
         ).fetchone()
@@ -60,7 +91,7 @@ def get_or_create_token(entity_type: str, original_value: str) -> str:
         if row:
             return row["token"]
 
-        token = _generate_token(conn)
+        token = _generate_token(conn, entity_type)
         conn.execute(
             "INSERT INTO mappings (token, entity_type, original_value, created_at) VALUES (?, ?, ?, ?)",
             (token, entity_type, original_value, datetime.utcnow().isoformat()),

@@ -33,9 +33,18 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 app = FastAPI(title="Mask", docs_url=None, redoc_url=None)
 
 
+class ManualSpan(BaseModel):
+    text: str
+    entity_type: str = "MANUAL"
+
+
 class MaskRequest(BaseModel):
     text: str
     include_ner: bool = False
+    # Kullanıcının elle yaptığı düzeltmeler: hariç tutulacak değerler ve
+    # otomatik yakalanmadığı hâlde maskelenmesi istenen değerler.
+    exclude: list[str] = []
+    include: list[ManualSpan] = []
 
 
 class TextRequest(BaseModel):
@@ -51,7 +60,9 @@ class RuleRequest(BaseModel):
     regex: str
     score: float = 0.8
     context: list[str] = []
-    description: str = "Örneklerden otomatik çıkarıldı"
+    # Açıklama dile gömülmez; boş bırakıldığında arayüz yerelleştirilmiş bir
+    # etiket gösterir. Paylaşılan kurallarda kullanıcı kendi metnini yazabilir.
+    description: str = ""
 
 
 class ImportRequest(BaseModel):
@@ -59,11 +70,20 @@ class ImportRequest(BaseModel):
     mode: str = "merge"
 
 
+def _overrides(req: MaskRequest) -> dict:
+    """Önizleme ve maskeleme aynı seçenekleri alsın diye tek yerden üretilir."""
+    return {
+        "include_ner": req.include_ner,
+        "exclude": req.exclude,
+        "include": [span.model_dump() for span in req.include],
+    }
+
+
 @app.post("/api/mask")
 def api_mask(req: MaskRequest):
     if not req.text.strip():
-        raise HTTPException(400, "Metin boş olamaz")
-    masked, stats = mask_with_stats(req.text, include_ner=req.include_ner)
+        raise HTTPException(400, "err.emptyText")
+    masked, stats = mask_with_stats(req.text, **_overrides(req))
     return {"masked": masked, "stats": stats}
 
 
@@ -71,13 +91,13 @@ def api_mask(req: MaskRequest):
 def api_preview(req: MaskRequest):
     if not req.text.strip():
         return {"spans": []}
-    return {"spans": analyze_spans(req.text, include_ner=req.include_ner)}
+    return {"spans": analyze_spans(req.text, **_overrides(req))}
 
 
 @app.post("/api/unmask")
 def api_unmask(req: TextRequest):
     if not req.text.strip():
-        raise HTTPException(400, "Metin boş olamaz")
+        raise HTTPException(400, "err.emptyText")
     return {"text": unmask(req.text)}
 
 
@@ -89,7 +109,7 @@ def api_lookup():
 @app.delete("/api/lookup/entry/{token}")
 def api_lookup_delete(token: str):
     if not store.delete_token(token):
-        raise HTTPException(404, "Token bulunamadı")
+        raise HTTPException(404, "err.tokenNotFound")
     return {"ok": True}
 
 
@@ -139,7 +159,7 @@ def api_rules():
 def api_rules_infer(req: InferRequest):
     examples = [e.strip() for e in req.examples if e.strip()]
     if not examples:
-        raise HTTPException(400, "En az bir örnek gerekli")
+        raise HTTPException(400, "err.needExample")
     try:
         return {"regex": infer_pattern_from_examples(examples)}
     except ValueError as exc:
@@ -150,7 +170,7 @@ def api_rules_infer(req: InferRequest):
 def api_rules_upsert(req: RuleRequest):
     entity_type = req.entity_type.strip().upper().replace(" ", "_")
     if not entity_type:
-        raise HTTPException(400, "Veri tipi adı gerekli")
+        raise HTTPException(400, "err.needName")
     upsert_rule_definition(
         {
             "entity_type": entity_type,
@@ -189,7 +209,7 @@ def api_rules_export():
 @app.post("/api/rules/import")
 def api_rules_import(req: ImportRequest):
     if req.mode not in ("merge", "replace"):
-        raise HTTPException(400, "mode 'merge' veya 'replace' olmalı")
+        raise HTTPException(400, "err.badMode")
     try:
         count = import_rule_definitions(req.definitions, mode=req.mode)
     except ValueError as exc:

@@ -44,7 +44,7 @@ def import_rule_definitions(new_definitions: list[dict], mode: str = "merge", co
     """
     for d in new_definitions:
         if "entity_type" not in d or "patterns" not in d:
-            raise ValueError("Geçersiz kural dosyası: 'entity_type' ve 'patterns' alanları gerekli")
+            raise ValueError("err.badRuleFile")
 
     if mode == "replace":
         save_rule_definitions(new_definitions, config_path)
@@ -185,6 +185,6 @@ def infer_pattern_from_examples(examples: list[str]) -> str:
     serbest metin joker karakteriyle (.+?) genelleştirilir.
     """
     if not examples:
-        raise ValueError("En az bir örnek gerekli")
+        raise ValueError("err.needExample")
 
     return r"\b" + _generalize_group(examples) + r"\b"
