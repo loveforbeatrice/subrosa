@@ -257,17 +257,24 @@ function highlightTokens(text) {
   });
 }
 
-async function runMask() {
-  const text = $('#maskInput').value;
-  if (!text.trim()) { toast(t('toast.needText'), 'bad'); return; }
+let maskSeq = 0;
 
-  const btn = $('#maskBtn');
-  btn.disabled = true;
+/** @param {{silent?: boolean}} options  silent: kendiliğinden çalışan turlarda bildirim gösterme */
+async function runMask({ silent = false } = {}) {
+  const text = $('#maskInput').value;
+  if (!text.trim()) {
+    $('#maskOutput').innerHTML = '';
+    $('#maskStats').innerHTML = '';
+    return;
+  }
+
+  const seq = ++maskSeq;
   try {
     const { masked, stats } = await api('/api/mask', {
       method: 'POST',
       body: JSON.stringify(maskPayload(text)),
     });
+    if (seq !== maskSeq) return; // daha yeni bir istek var, bu sonucu at
 
     // Çıktıdaki token'ları tipine göre renklendirebilmek için kasa önce tazelenir.
     await refreshCounts();
@@ -280,27 +287,31 @@ async function runMask() {
       : `<span style="color:var(--fg-faint)">${esc(t('mask.noDetection'))}</span>`;
 
     const total = entries.reduce((sum, [, n]) => sum + n, 0);
-    if (total) toast(t('toast.masked', { n: total }));
+    if (total && !silent) toast(t('toast.masked', { n: total }));
   } catch (err) {
-    toast(err.message, 'bad');
-  } finally {
-    btn.disabled = false;
+    if (!silent) toast(err.message, 'bad');
   }
 }
 
 /* ── Geri dönüştür ───────────────────────────────────── */
 
-async function runRestore() {
-  const text = $('#restoreInput').value;
-  if (!text.trim()) { toast(t('toast.needText'), 'bad'); return; }
+let restoreSeq = 0;
 
-  const btn = $('#restoreBtn');
-  btn.disabled = true;
+async function runRestore({ silent = false } = {}) {
+  const text = $('#restoreInput').value;
+  if (!text.trim()) {
+    $('#restoreOutput').innerHTML = '';
+    $('#restoreMeta').textContent = '';
+    return;
+  }
+
+  const seq = ++restoreSeq;
   try {
     const { text: restored } = await api('/api/unmask', {
       method: 'POST',
       body: JSON.stringify({ text }),
     });
+    if (seq !== restoreSeq) return;
 
     // Girdideki token'ların karşılık geldiği orijinal değerleri çıktıda vurgula.
     if (!state.vault.length) state.vault = (await api('/api/lookup')).rows;
@@ -321,12 +332,12 @@ async function runRestore() {
       ? t('restore.resolvedPartial', { n: originals.length, m: unresolved })
       : t('restore.resolved', { n: originals.length });
 
-    if (unresolved) toast(t('toast.tokensMissing', { n: unresolved }), 'bad');
-    else if (originals.length) toast(t('toast.tokensResolved', { n: originals.length }));
+    if (!silent) {
+      if (unresolved) toast(t('toast.tokensMissing', { n: unresolved }), 'bad');
+      else if (originals.length) toast(t('toast.tokensResolved', { n: originals.length }));
+    }
   } catch (err) {
-    toast(err.message, 'bad');
-  } finally {
-    btn.disabled = false;
+    if (!silent) toast(err.message, 'bad');
   }
 }
 
@@ -482,8 +493,6 @@ async function refreshCounts() {
 
 $$('.nav-item').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
 
-$('#maskBtn').addEventListener('click', runMask);
-$('#restoreBtn').addEventListener('click', runRestore);
 $('#inferBtn').addEventListener('click', inferRule);
 $('#saveRuleBtn').addEventListener('click', saveRule);
 
@@ -497,8 +506,55 @@ $$('[data-clear]').forEach((b) => b.addEventListener('click', () => {
   input.focus();
 }));
 
-$('#maskInput').addEventListener('input', schedulePreview);
-$('#nerToggle').addEventListener('change', runPreview);
+/* Maskeleme kendiliğinden çalışır.
+ *
+ * Vurgulama her tuşta tazelenir (analiz-only, kasaya yazmaz). Asıl maskeleme
+ * token üretip kasaya kalıcı kayıt yazdığı için yazarken değil, yazma durunca
+ * çalışır: aksi hâlde "10.10.10.100" yazılırken ara değerler olan
+ * "10.10.10.1" ve "10.10.10.10" da kasaya girip çöp kayıt bırakırdı.
+ * Yapıştırma tek seferde tamamlanmış bir metin getirdiği için hemen çalışır.
+ */
+const MASK_SETTLE_MS = 900;
+let maskTimer = null;
+
+function scheduleMask() {
+  clearTimeout(maskTimer);
+  maskTimer = setTimeout(() => runMask({ silent: true }), MASK_SETTLE_MS);
+}
+
+$('#maskInput').addEventListener('input', () => {
+  schedulePreview();
+  scheduleMask();
+});
+
+$('#maskInput').addEventListener('paste', () => {
+  // Yapıştırılan içerik alana yerleştikten sonra çalıştır. Bu geri çağrı, paste'in
+  // ardından gelen input olayından da sonra işlediği için o olayın kurduğu
+  // bekleme zamanlayıcısı burada iptal edilir; yoksa aynı metin iki kez maskelenir.
+  setTimeout(() => {
+    clearTimeout(maskTimer);
+    runPreview();
+    runMask({ silent: true });
+  }, 0);
+});
+
+$('#nerToggle').addEventListener('change', () => { runPreview(); runMask({ silent: true }); });
+
+/* Geri dönüştürme salt okumadır, kasaya hiçbir şey yazmaz; anında çalışabilir. */
+const RESTORE_SETTLE_MS = 300;
+let restoreTimer = null;
+
+$('#restoreInput').addEventListener('input', () => {
+  clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(() => runRestore({ silent: true }), RESTORE_SETTLE_MS);
+});
+
+$('#restoreInput').addEventListener('paste', () => {
+  setTimeout(() => {
+    clearTimeout(restoreTimer);
+    runRestore({ silent: true });
+  }, 0);
+});
 
 /* Ayna katmanı textarea ile birlikte kaysın. */
 $('#maskInput').addEventListener('scroll', (e) => {
@@ -625,6 +681,7 @@ $('#previewChips').addEventListener('click', (e) => {
     toast(t('mask.selectionExcluded', { value }));
   }
   runPreview();
+  runMask({ silent: true });
 });
 
 /* Metinde bir şey seçiliyken düğme etkinleşir; tıklanınca o değer elle eklenir. */
@@ -650,6 +707,7 @@ $('#addSelection').addEventListener('click', () => {
   toast(t('mask.selectionAdded', { value: selected }));
   refreshSelectionButton();
   runPreview();
+  runMask({ silent: true });
 });
 
 /* ── Dil ─────────────────────────────────────────────── */

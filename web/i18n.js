@@ -21,7 +21,6 @@ const TRANSLATIONS = {
     'mask.subtitle.after': "token'larıyla değiştirilir.",
     'mask.ner': 'Kişi ve kurum adları',
     'mask.nerHint': 'İngilizce metinde güvenilir',
-    'mask.run': 'Maskele',
     'mask.input': 'Girdi',
     'mask.output': 'Çıktı',
     'mask.inputPlaceholder':
@@ -39,7 +38,6 @@ const TRANSLATIONS = {
 
     'restore.title': 'Geri dönüştür',
     'restore.subtitle': "Çıktıdaki token'lar kasadaki orijinal değerlerle değiştirilir.",
-    'restore.run': 'Geri dönüştür',
     'restore.input': "Token'lı metin",
     'restore.output': 'Orijinal',
     'restore.inputPlaceholder': "msk- token'ları içeren metni yapıştırın…",
@@ -145,7 +143,6 @@ const TRANSLATIONS = {
     'mask.subtitle.after': 'tokens.',
     'mask.ner': 'Person and organisation names',
     'mask.nerHint': 'reliable in English text',
-    'mask.run': 'Mask',
     'mask.input': 'Input',
     'mask.output': 'Output',
     'mask.inputPlaceholder':
@@ -163,7 +160,6 @@ const TRANSLATIONS = {
 
     'restore.title': 'Restore',
     'restore.subtitle': 'Tokens in the text are replaced with the original values from the vault.',
-    'restore.run': 'Restore',
     'restore.input': 'Tokenised text',
     'restore.output': 'Original',
     'restore.inputPlaceholder': 'Paste text containing msk- tokens…',

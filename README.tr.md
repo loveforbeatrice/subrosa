@@ -82,12 +82,18 @@ altındaki seçiciden değiştirilebilir.
 | **Kasa** | Token ile orijinal değer eşlemeleri; arama, filtreleme ve dışa aktarma. |
 | **Kurallar** | Özel veri formatları tanımlanır, dışa ve içe aktarılır. |
 
-Maskele sekmesinde metin yazılırken tespit edilen alanlar canlı olarak vurgulanır. Bu
-önizleme sırasında token üretilmez ve kasaya kayıt yazılmaz; bunlar yalnızca maskeleme
-çalıştırıldığında gerçekleşir.
+Her iki sekme de butonsuz çalışır: metni yapıştırdığınızda sonuç kendiliğinden gelir.
 
-Kısayollar: `Ctrl`+`Enter` çalıştırır, `Ctrl`+`K` kasada aramayı açar. macOS'ta `Ctrl`
-yerine `⌘` kullanılır.
+Geri dönüştürme metin değişir değişmez çalışır, çünkü yalnızca kasayı okur. Maskeleme ise
+yazma durana kadar bekler: token üretip kasaya kalıcı kayıt yazdığı için her tuşta çalışsaydı
+yarım yazılmış değerleri de saklardı — `10.10.10.100` yazarken `10.10.10.1` ve `10.10.10.10`
+kayıtları geride kalırdı. Yapıştırılan metin tamamlanmış geldiği için hemen maskelenir.
+
+Yazarken tespit edilen alanlar vurgulanır. Bu önizleme metni yalnızca analiz eder; maskeleme
+çalışana kadar token üretilmez ve kasaya kayıt yazılmaz.
+
+Kısayollar: `Ctrl`+`Enter` beklemeden hemen çalıştırır, `Ctrl`+`K` kasada aramayı açar.
+macOS'ta `Ctrl` yerine `⌘` kullanılır.
 
 ### Tespitleri düzeltme
 

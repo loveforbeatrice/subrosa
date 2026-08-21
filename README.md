@@ -82,9 +82,16 @@ and can be changed from the switcher at the bottom of the sidebar.
 | **Vault** | Token to original value mappings; search, filter and export. |
 | **Rules** | Custom data formats are defined, exported and imported. |
 
-While you type on the Mask tab, detected fields are highlighted live. No tokens are
-generated and nothing is written to the vault during this preview; that happens only when
-masking is actually run.
+Both tabs work without a button: paste text and the result appears.
+
+Restoring runs as soon as the text changes — it only reads the vault. Masking waits until
+typing stops, because it generates tokens and writes them to the vault permanently: running
+on every keystroke would store the half-typed values too, leaving entries like `10.10.10.1`
+and `10.10.10.10` behind while you type `10.10.10.100`. Pasted text arrives complete, so it
+is masked immediately.
+
+Detected fields are highlighted while you type. That preview only analyses the text — no
+tokens are generated and nothing is written to the vault until masking actually runs.
 
 ### Correcting the detections
 
@@ -99,8 +106,8 @@ Corrections apply to the value, not to one position: excluding an address skips 
 occurrence of it in the text. Because preview and masking use the same detection pass, what
 you see highlighted is exactly what gets masked.
 
-Shortcuts: `Ctrl`+`Enter` runs, `Ctrl`+`K` opens vault search. On macOS use `⌘` instead of
-`Ctrl`.
+Shortcuts: `Ctrl`+`Enter` runs immediately without waiting, `Ctrl`+`K` opens vault search.
+On macOS use `⌘` instead of `Ctrl`.
 
 ---
 
