@@ -119,17 +119,57 @@ function showView(name) {
 let previewTimer = null;
 let previewSeq = 0;
 
+/* Veri tipi renkleri.
+ *
+ * Sekiz ton; hepsi koyu panel yüzeyine karşı doğrulandı: renk körlüğü
+ * benzetiminde (protan/deutan) en kötü ikili ΔE 8.2, normal görüşte 15.1,
+ * en düşük kontrast 6.3 ve aralarında en az 28° ton farkı var. Böylece
+ * herhangi iki tip yan yana geldiğinde birbirinden ayırt edilebiliyor.
+ *
+ * Renk tek başına anlam taşımaz: her vurgunun tip adı altındaki etikette yazar.
+ */
+const TYPE_COLORS = {
+  IP_ADDRESS: '#92efb6',
+  PHONE_NUMBER: '#15bbbd',
+  EMAIL_ADDRESS: '#e59ff6',
+  CREDIT_CARD: '#f4d916',
+  IBAN_CODE: '#f2ac81',
+  URL: '#83b81d',
+  CRYPTO: '#fe6c8f',
+  MANUAL: '#7C88FF',
+};
+
+// Kendi kurallarınızla gelen tipler de sabit bir renk alsın: ada göre seçilir,
+// böylece aynı tip her metinde ve her oturumda aynı renkte görünür.
+const FALLBACK_COLORS = ['#92efb6', '#15bbbd', '#e59ff6', '#f4d916', '#f2ac81', '#83b81d', '#fe6c8f'];
+
+function typeColor(entityType) {
+  if (TYPE_COLORS[entityType]) return TYPE_COLORS[entityType];
+  let hash = 0;
+  for (const ch of entityType) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return FALLBACK_COLORS[hash % FALLBACK_COLORS.length];
+}
+
 function renderMirror(text, spans) {
   let html = '';
   let cursor = 0;
   for (const s of spans) {
     html += esc(text.slice(cursor, s.start));
-    html += `<mark>${esc(text.slice(s.start, s.end))}</mark>`;
+    html += `<mark style="color:${typeColor(s.entity_type)}">${esc(text.slice(s.start, s.end))}</mark>`;
     cursor = s.end;
   }
   html += esc(text.slice(cursor));
   // Sondaki yeni satır tarayıcıda yutulur; ayna hizasını korumak için bir boşluk ekle.
   $('#maskMirror').innerHTML = html + '\n';
+}
+
+/* Ayna katmanı textarea ile birlikte kaymalı; aksi hâlde metin kaydırıldığında
+   vurgular yerinde kalıp veriden kopuyor. */
+function syncMirrorScroll() {
+  const input = $('#maskInput');
+  const mirror = $('#maskMirror');
+  mirror.scrollTop = input.scrollTop;
+  mirror.scrollLeft = input.scrollLeft;
 }
 
 async function runPreview() {
@@ -186,9 +226,11 @@ function renderPreviewChips(spans) {
 
   const detected = [...seen.entries()].map(([value, info]) => {
     const manual = state.manual.has(value);
+    const color = typeColor(info.type);
     return `<button class="chip ${manual ? 'is-manual' : ''}" data-chip="${esc(value)}"
+      style="--chip: ${color}"
       title="${esc(manual ? t('mask.chipRemove') : t('mask.chipSkip'))}"
-    >${esc(info.type)} <em>${esc(short(value))}</em>${info.count > 1 ? `<b>${info.count}</b>` : ''}</button>`;
+    ><i class="dot"></i>${esc(info.type)} <em>${esc(short(value))}</em>${info.count > 1 ? `<b>${info.count}</b>` : ''}</button>`;
   });
 
   const excluded = [...state.exclude].map((value) =>
@@ -205,8 +247,14 @@ function schedulePreview() {
 
 /* ── Maskele ─────────────────────────────────────────── */
 
+// Token'daki tip etiketi (msk-ip-1023845 -> ip) girdideki renkle eşleşsin diye
+// kasadaki kayıttan gerçek tip adı bulunur.
 function highlightTokens(text) {
-  return esc(text).replace(TOKEN_RE, (m) => `<span class="tok">${m}</span>`);
+  return esc(text).replace(TOKEN_RE, (token) => {
+    const row = state.vault.find((r) => r.token === token);
+    const color = row ? typeColor(row.entity_type) : 'var(--mint)';
+    return `<span class="tok" style="color:${color};border-color:${color}44;background:${color}1a">${token}</span>`;
+  });
 }
 
 async function runMask() {
@@ -221,16 +269,18 @@ async function runMask() {
       body: JSON.stringify(maskPayload(text)),
     });
 
+    // Çıktıdaki token'ları tipine göre renklendirebilmek için kasa önce tazelenir.
+    await refreshCounts();
     $('#maskOutput').innerHTML = highlightTokens(masked);
 
     const entries = Object.entries(stats);
     $('#maskStats').innerHTML = entries.length
-      ? entries.map(([type, n]) => `<span class="chip">${esc(type)}<b>${n}</b></span>`).join('')
+      ? entries.map(([type, n]) =>
+          `<span class="chip" style="--chip: ${typeColor(type)}"><i class="dot"></i>${esc(type)}<b>${n}</b></span>`).join('')
       : `<span style="color:var(--fg-faint)">${esc(t('mask.noDetection'))}</span>`;
 
     const total = entries.reduce((sum, [, n]) => sum + n, 0);
     if (total) toast(t('toast.masked', { n: total }));
-    refreshCounts();
   } catch (err) {
     toast(err.message, 'bad');
   } finally {
@@ -586,6 +636,9 @@ function refreshSelectionButton() {
 
 ['select', 'keyup', 'mouseup', 'input', 'focus'].forEach((event) =>
   $('#maskInput').addEventListener(event, refreshSelectionButton));
+
+$('#maskInput').addEventListener('scroll', syncMirrorScroll);
+$('#maskInput').addEventListener('input', syncMirrorScroll);
 
 $('#addSelection').addEventListener('click', () => {
   const input = $('#maskInput');

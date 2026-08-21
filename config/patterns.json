@@ -10,5 +10,17 @@
       }
     ],
     "context": []
+  },
+  {
+    "entity_type": "DEVRE",
+    "description": "",
+    "patterns": [
+      {
+        "name": "devre_pattern",
+        "regex": "\\b\\d+\\|01\\-[A-Za-z]+\\ [A-Za-z]+\\ [A-Za-z]+\\|[A-Za-z0-9]{9}\\-[A-Za-z]+\\|ME_\\d+[A-Za-z]+_P\\b",
+        "score": 0.8
+      }
+    ],
+    "context": []
   }
 ]

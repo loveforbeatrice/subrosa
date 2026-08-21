@@ -271,11 +271,26 @@ body {
   white-space: pre-wrap; word-break: break-word;
   overflow-y: auto; border: 0;
 }
-.editor-mirror { color: transparent; pointer-events: none; user-select: none; }
-.editor-mirror mark {
-  background: var(--mint-soft); color: transparent;
-  border-radius: 3px; box-shadow: inset 0 0 0 1px var(--mint-line);
+/* Vurgulama tekniği: görünen metni ayna katmanı çizer, textarea'nın kendi metni
+   saydamdır. Böylece tespit edilen alanlar kutu içine alınmak yerine doğrudan
+   renklendirilebiliyor. İmleç ve seçim textarea'da kaldığı için yazma davranışı
+   değişmez. Kaydırma app.js içinde senkronlanır. */
+.editor-mirror {
+  color: var(--fg);
+  pointer-events: none; user-select: none;
+  overflow: hidden;
 }
+.editor-mirror mark {
+  background: none;
+  font-weight: 700;
+}
+
+.editor-wrap .editor {
+  color: transparent;
+  caret-color: var(--accent-hi);
+  background: transparent;
+}
+.editor-wrap .editor::selection { background: rgba(124, 136, 255, .32); }
 
 .editor, .readout {
   flex: 1; min-height: 0;
@@ -311,9 +326,12 @@ body {
   padding: 9px 15px; border-top: 1px solid var(--line);
   min-height: 38px; display: flex; align-items: center;
   font-size: 11.5px; color: var(--fg-faint);
+  /* Uzun metinlerde yüzlerce tespit çıkabilir; etiket listesi paneli ele
+     geçirmesin diye kendi içinde kaydırılır. */
+  max-height: 92px; overflow-y: auto; flex: none;
 }
 
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; align-content: flex-start; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   font-family: var(--mono); font-size: 11px;
@@ -330,8 +348,16 @@ button.chip {
 }
 button.chip:hover { border-color: var(--line-strong); background: var(--hover); }
 
+/* Etiketteki nokta, metindeki vurgu rengiyle aynı — hangi rengin hangi tip
+   olduğu okunabilir kalsın diye tip adı her zaman yazılı durur. */
+.chip .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--chip, var(--fg-faint)); flex: none;
+}
+.chip { align-items: center; }
+.chip em { color: var(--chip, var(--fg)); font-weight: 600; }
+
 .chip.is-manual { border-color: var(--accent-line); background: var(--accent-soft); }
-.chip.is-manual em { color: var(--accent-hi); }
 
 .chip.is-off { opacity: .55; }
 .chip.is-off em { text-decoration: line-through; color: var(--fg-faint); }
