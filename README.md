@@ -190,6 +190,22 @@ The more varied the examples, the more broadly the rule generalises. If every ex
 the same length and structure the tool treats that as fixed; when examples vary in length or
 word count, those parts are left flexible.
 
+### Masking only part of a match
+
+A rule normally masks everything its pattern matches. If the pattern needs surrounding
+context to identify a value but that context should stay visible, name the part to mask
+`value`:
+
+```regex
+\|[ \t]*(?P<value>[^|\s][^|\n]*?)[ \t]*(?=\||$)
+```
+
+This matches each pipe-delimited field including its separators, but only the field text
+is masked — the pipes and spacing stay in place, so `a 4821|Acme AS|ME_150M_P` becomes
+`a msk-id-…|msk-desc-…|msk-desc-…`. Two rules of this kind ship by default for records in
+that shape (`RECORD_ID` for the number before the first pipe, `DESCRIPTION` for each field
+after it); remove them from `config/patterns.json` if your data does not use pipes.
+
 ### Moving rules between machines
 
 Rules live in `config/patterns.json` and can be exported as JSON from the interface.

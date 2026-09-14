@@ -115,3 +115,73 @@ def test_gecersiz_kural_dosyasi_reddedilir(tmp_path):
     config = tmp_path / "patterns.json"
     with pytest.raises(ValueError):
         import_rule_definitions([{"eksik": "alan"}], mode="merge", config_path=config)
+
+
+# ── değer grubu ile sınır daraltma ───────────────────────────────────
+
+def test_deger_grubu_eslesme_sinirini_daraltir():
+    """(?P<value>...) grubu varsa yalnızca o kısım maskelenir; bağlam yerinde kalır."""
+    from presidio_analyzer import Pattern
+    from masking.recognizers import RulePatternRecognizer
+
+    rec = RulePatternRecognizer(
+        supported_entity="KEY",
+        patterns=[Pattern("k", r"key=(?P<value>\w+)", 0.9)],
+    )
+    text = "cfg: key=abc123 son"
+    (result,) = rec.analyze(text, ["KEY"])
+    assert text[result.start:result.end] == "abc123"
+
+
+def test_deger_grubu_yoksa_tam_eslesme_kullanilir():
+    from presidio_analyzer import Pattern
+    from masking.recognizers import RulePatternRecognizer
+
+    rec = RulePatternRecognizer(supported_entity="X", patterns=[Pattern("x", r"key=\w+", 0.9)])
+    text = "cfg: key=abc123 son"
+    (result,) = rec.analyze(text, ["X"])
+    assert text[result.start:result.end] == "key=abc123"
+
+
+# ── pipe ile ayrılmış kayıt kuralları (config/patterns.json) ─────────
+
+def test_pipe_kaydinda_yalnizca_onek_acikta_kalir():
+    from masking import store
+    from masking.engine import mask
+
+    masked = mask("a 4821|01-Acme Sirketi AS|MERKEZ-ISTANBUL|ME_150M_P")
+    assert masked.startswith("a msk-id-")
+    assert masked.count("msk-desc-") == 3
+    for gizli in ("4821", "Acme", "MERKEZ", "ME_150M_P"):
+        assert gizli not in masked
+
+
+def test_pipe_kaydinda_bosluklar_ve_ayraclar_yerinde_kalir():
+    from masking import store
+    from masking.engine import mask
+
+    original = "a 12 | bosluklu metin | son |x"
+    masked = mask(original)
+    assert masked.count("|") == 3
+    assert " | " in masked
+    assert store.unmask_text(masked) == original
+
+
+def test_pipe_parcasindaki_eposta_ayri_tokene_bolunmez():
+    """Açıklama tek bir birimdir; içindeki e-posta ayrı EMAIL token'ı olmamalı."""
+    from masking.engine import mask_with_stats
+
+    _, stats = mask_with_stats("a 5|iletisim ops@sirket.com sunucu 10.0.0.1|kalan")
+    assert stats == {"RECORD_ID": 1, "DESCRIPTION": 2}
+
+
+def test_pipe_kaydi_cok_satirda_tutarli():
+    from masking import store
+    from masking.engine import mask
+
+    original = "a 1|x|y\na 2|z|w\na 1|x|y"
+    masked = mask(original)
+    lines = masked.split("\n")
+    assert lines[0] == lines[2]          # aynı içerik aynı token'lar
+    assert lines[0] != lines[1]
+    assert store.unmask_text(masked) == original

@@ -33,6 +33,8 @@ _TYPE_SLUGS = {
     "PERSON": "person",
     "PHONE_NUMBER": "tel",
     "URL": "url",
+    "RECORD_ID": "id",
+    "DESCRIPTION": "desc",
 }
 
 

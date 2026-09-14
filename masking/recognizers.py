@@ -8,6 +8,38 @@ from presidio_analyzer import Pattern, PatternRecognizer
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "patterns.json"
 
+# Kural deseninde bu adla bir grup varsa maskelenecek alan, eşleşmenin tamamı
+# yerine yalnızca o gruptur. Böylece bir kural bağlamı şart koşup ("önünde pipe
+# olsun") yalnızca değeri maskeleyebilir; bağlam karakterleri yerinde kalır.
+VALUE_GROUP = "value"
+
+
+class RulePatternRecognizer(PatternRecognizer):
+    """Presidio'nun desen tanıyıcısı; (?P<value>...) grubunu maskeleme sınırı olarak tanır.
+
+    Presidio her zaman eşleşmenin tamamını (match.span()) alır. Bu sınıf, önce
+    Presidio'nun sonuçlarını olduğu gibi üretir (bağlam kelimeleriyle puan artırma
+    dahil), ardından değer grubu tanımlı desenler için sınırları o gruba daraltır.
+    """
+
+    def analyze(self, text, entities, nlp_artifacts=None, regex_flags=None):
+        results = super().analyze(text, entities, nlp_artifacts, regex_flags)
+
+        flags = regex_flags if regex_flags else self.global_regex_flags
+        narrowed: dict[tuple[int, int], tuple[int, int]] = {}
+        for pattern in self.patterns:
+            compiled = re.compile(pattern.regex, flags=flags)
+            if VALUE_GROUP not in compiled.groupindex:
+                continue
+            for match in compiled.finditer(text):
+                if match.group(VALUE_GROUP):
+                    narrowed[match.span()] = match.span(VALUE_GROUP)
+
+        for result in results:
+            if (result.start, result.end) in narrowed:
+                result.start, result.end = narrowed[(result.start, result.end)]
+        return results
+
 
 def load_rule_definitions(config_path: Path = CONFIG_PATH) -> list[dict]:
     if not config_path.exists():
@@ -68,7 +100,7 @@ def load_custom_recognizers(config_path: Path = CONFIG_PATH) -> list[PatternReco
             for p in definition["patterns"]
         ]
         recognizers.append(
-            PatternRecognizer(
+            RulePatternRecognizer(
                 supported_entity=definition["entity_type"],
                 patterns=patterns,
                 context=definition.get("context", []),

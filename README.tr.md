@@ -188,6 +188,22 @@ ancak port bölümü açıkta kalır. İkisini tek parça olarak maskelemek içi
 yapıdaysa araç bunu sabit kabul eder; uzunluğu veya kelime sayısı değişen örnekler
 verildiğinde ilgili alanlar esnek bırakılır.
 
+### Eşleşmenin yalnızca bir kısmını maskeleme
+
+Bir kural normalde deseninin yakaladığı her şeyi maskeler. Desen bir değeri tanımak için
+çevresindeki bağlama ihtiyaç duyuyor ama o bağlam görünür kalmalıysa, maskelenecek kısma
+`value` adını verin:
+
+```regex
+\|[ \t]*(?P<value>[^|\s][^|\n]*?)[ \t]*(?=\||$)
+```
+
+Bu desen pipe ile ayrılmış her alanı ayraçlarıyla birlikte yakalar ama yalnızca alan metnini
+maskeler; pipe'lar ve boşluklar yerinde kalır. `a 4821|Acme AS|ME_150M_P` satırı
+`a msk-id-…|msk-desc-…|msk-desc-…` hâline gelir. Bu biçimdeki kayıtlar için iki kural öntanımlı
+gelir (`RECORD_ID` ilk pipe'tan önceki sayı, `DESCRIPTION` sonraki her alan); veriniz pipe
+kullanmıyorsa `config/patterns.json` içinden kaldırabilirsiniz.
+
 ### Kuralların taşınması
 
 Kurallar `config/patterns.json` dosyasında tutulur ve arayüzden JSON olarak dışa
