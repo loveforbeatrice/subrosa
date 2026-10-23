@@ -22,15 +22,32 @@ class RulePatternRecognizer(PatternRecognizer):
     dahil), ardından değer grubu tanımlı desenler için sınırları o gruba daraltır.
     """
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._compiled: dict[int, list] = {}
+
+    def _value_patterns(self, flags: int) -> list:
+        """Değer grubu tanımlı desenleri derlenmiş hâlde verir.
+
+        Derleme analyze() içinde yapılırsa satır satır analizde desen sayısı ×
+        satır sayısı kadar tekrarlanır; sonuç derlendiği gibi saklanıyor.
+        """
+        cached = self._compiled.get(flags)
+        if cached is None:
+            cached = [
+                compiled
+                for compiled in (re.compile(p.regex, flags=flags) for p in self.patterns)
+                if VALUE_GROUP in compiled.groupindex
+            ]
+            self._compiled[flags] = cached
+        return cached
+
     def analyze(self, text, entities, nlp_artifacts=None, regex_flags=None):
         results = super().analyze(text, entities, nlp_artifacts, regex_flags)
 
         flags = regex_flags if regex_flags else self.global_regex_flags
         narrowed: dict[tuple[int, int], tuple[int, int]] = {}
-        for pattern in self.patterns:
-            compiled = re.compile(pattern.regex, flags=flags)
-            if VALUE_GROUP not in compiled.groupindex:
-                continue
+        for compiled in self._value_patterns(flags):
             for match in compiled.finditer(text):
                 if match.group(VALUE_GROUP):
                     narrowed[match.span()] = match.span(VALUE_GROUP)
@@ -41,24 +58,91 @@ class RulePatternRecognizer(PatternRecognizer):
         return results
 
 
+# Tanımlar her detect() çağrısında okunduğu için dosya zaman damgasına göre
+# önbelleklenir; dosya dışarıdan değişirse (elle düzenleme, başka bir süreç)
+# damga değiştiği an kendiliğinden tazelenir.
+_definitions_cache: tuple[tuple[int, int], list[dict]] | None = None
+
+
 def load_rule_definitions(config_path: Path = CONFIG_PATH) -> list[dict]:
-    if not config_path.exists():
+    global _definitions_cache
+
+    try:
+        stat = config_path.stat()
+    except OSError:
         return []
+
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    if _definitions_cache is not None and _definitions_cache[0] == stamp:
+        return _definitions_cache[1]
+
     with open(config_path, encoding="utf-8") as f:
-        return json.load(f)
+        definitions = json.load(f)
+    _definitions_cache = (stamp, definitions)
+    return definitions
 
 
 def save_rule_definitions(definitions: list[dict], config_path: Path = CONFIG_PATH) -> None:
+    global _definitions_cache
+
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(json.dumps(definitions, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Sondaki satır sonu korunur: kuralların arayüzden kaydedilmesi dosyayı
+    # yalnızca bu yüzden "değişmiş" göstermesin.
+    config_path.write_text(
+        json.dumps(definitions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    _definitions_cache = None
+
+
+def validate_rule_definition(definition: dict) -> None:
+    """Kuralı kaydetmeden önce denetler; hatalıysa ValueError atar.
+
+    Geçersiz bir desen dosyaya yazılırsa motor bir daha kurulamaz ve maskeleme
+    tümüyle durur — bu yüzden denetim kaydetmenin önünde duruyor, sonrasında değil.
+    """
+    if not definition.get("entity_type"):
+        raise ValueError("err.needName")
+
+    patterns = definition.get("patterns") or []
+    deny_list = definition.get("deny_list") or []
+    if not patterns and not deny_list:
+        raise ValueError("err.needPatternOrDenyList")
+
+    for pattern in patterns:
+        regex = pattern.get("regex")
+        if not regex:
+            raise ValueError("err.needRegex")
+        try:
+            compiled = re.compile(regex)
+        except re.error as exc:
+            raise ValueError(f"err.badRegex: {exc}") from exc
+        # Boş dizgeyle eşleşen bir desen metindeki her konumda tetiklenir ve
+        # maskelemeyi kullanılamaz hâle getirir.
+        if compiled.match("") is not None:
+            raise ValueError("err.regexMatchesEmpty")
+
+    score = definition.get("patterns", [{}])[0].get("score", 0.8) if patterns else 1.0
+    if not 0 < float(score) <= 1:
+        raise ValueError("err.badScore")
 
 
 def upsert_rule_definition(definition: dict, config_path: Path = CONFIG_PATH) -> None:
     """Aynı entity_type varsa günceller, yoksa ekler."""
+    validate_rule_definition(definition)
     definitions = load_rule_definitions(config_path)
     definitions = [d for d in definitions if d["entity_type"] != definition["entity_type"]]
     definitions.append(definition)
     save_rule_definitions(definitions, config_path)
+
+
+def rules_span_lines(config_path: Path = CONFIG_PATH) -> bool:
+    """Etkin kurallardan biri satır sınırını aşabiliyor mu?
+
+    Aşabiliyorsa motor metni satır satır bölemez; bkz. engine.CHUNK_MIN_LINES.
+    """
+    return any(
+        d.get("multiline") for d in load_rule_definitions(config_path) if d.get("enabled", True)
+    )
 
 
 def delete_rule_definition(entity_type: str, config_path: Path = CONFIG_PATH) -> None:
@@ -75,8 +159,11 @@ def import_rule_definitions(new_definitions: list[dict], mode: str = "merge", co
     Döndürülen değer: içe aktarılan kural sayısı.
     """
     for d in new_definitions:
-        if "entity_type" not in d or "patterns" not in d:
+        if "entity_type" not in d or ("patterns" not in d and "deny_list" not in d):
             raise ValueError("err.badRuleFile")
+        # İçe aktarılan dosya başka birinden geliyor; tek bir bozuk desen motoru
+        # kurulamaz hâle getireceği için hepsi yazmadan önce denetlenir.
+        validate_rule_definition(d)
 
     if mode == "replace":
         save_rule_definitions(new_definitions, config_path)
@@ -90,20 +177,48 @@ def import_rule_definitions(new_definitions: list[dict], mode: str = "merge", co
     return len(new_definitions)
 
 
+def _rule_flags(definition: dict) -> int:
+    """Kuralın regex bayrakları.
+
+    Presidio varsayılanı DOTALL içerir; bu da '.' karakterinin satır sonlarını
+    aşması demektir. Tablo/kayıt verisinde istenen bu değil (bir alan satırda
+    biter) ve satır satır analizi de imkânsız kılar. Bu yüzden DOTALL yalnızca
+    kural "multiline": true dediğinde açılır.
+    """
+    flags = re.MULTILINE
+    if definition.get("ignorecase", True):
+        flags |= re.IGNORECASE
+    if definition.get("multiline"):
+        flags |= re.DOTALL
+    return flags
+
+
 def load_custom_recognizers(config_path: Path = CONFIG_PATH) -> list[PatternRecognizer]:
     definitions = load_rule_definitions(config_path)
 
     recognizers = []
     for definition in definitions:
+        if not definition.get("enabled", True):
+            continue
+
         patterns = [
             Pattern(name=p["name"], regex=p["regex"], score=p.get("score", 0.8))
-            for p in definition["patterns"]
+            for p in definition.get("patterns", [])
         ]
+        # deny_list: regex yazmadan, düz değer listesiyle maskeleme (müşteri adları,
+        # proje kod adları, cihaz etiketleri). Presidio listeyi kendisi regex'e çevirir.
+        deny_list = definition.get("deny_list") or []
+        if not patterns and not deny_list:
+            continue
+
         recognizers.append(
             RulePatternRecognizer(
                 supported_entity=definition["entity_type"],
                 patterns=patterns,
+                deny_list=deny_list,
+                deny_list_score=definition.get("deny_list_score", 1.0),
                 context=definition.get("context", []),
+                global_regex_flags=_rule_flags(definition),
                 name=f"{definition['entity_type']}_custom_recognizer",
             )
         )

@@ -57,9 +57,15 @@ class InferRequest(BaseModel):
 
 class RuleRequest(BaseModel):
     entity_type: str
-    regex: str
+    # Desen ya da deny_list'ten en az biri gerekir; doğrulama motorda yapılır.
+    regex: str = ""
     score: float = 0.8
     context: list[str] = []
+    # Regex yazmadan düz değer listesiyle maskeleme (müşteri adları, kod adları).
+    deny_list: list[str] = []
+    enabled: bool = True
+    # Desenin satır sınırını aşmasına izin verir; metin bölmeyi de kapatır.
+    multiline: bool = False
     # Açıklama dile gömülmez; boş bırakıldığında arayüz yerelleştirilmiş bir
     # etiket gösterir. Paylaşılan kurallarda kullanıcı kendi metnini yazabilir.
     description: str = ""
@@ -171,20 +177,26 @@ def api_rules_upsert(req: RuleRequest):
     entity_type = req.entity_type.strip().upper().replace(" ", "_")
     if not entity_type:
         raise HTTPException(400, "err.needName")
-    upsert_rule_definition(
-        {
-            "entity_type": entity_type,
-            "description": req.description,
-            "patterns": [
-                {
-                    "name": f"{entity_type.lower()}_pattern",
-                    "regex": req.regex,
-                    "score": req.score,
-                }
-            ],
-            "context": req.context,
-        }
+
+    patterns = (
+        [{"name": f"{entity_type.lower()}_pattern", "regex": req.regex, "score": req.score}]
+        if req.regex.strip()
+        else []
     )
+    try:
+        upsert_rule_definition(
+            {
+                "entity_type": entity_type,
+                "description": req.description,
+                "patterns": patterns,
+                "deny_list": [term.strip() for term in req.deny_list if term.strip()],
+                "context": req.context,
+                "enabled": req.enabled,
+                "multiline": req.multiline,
+            }
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     reload_custom_recognizers()
     return {"ok": True, "entity_type": entity_type}
 

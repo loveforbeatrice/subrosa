@@ -71,3 +71,29 @@ def test_uretilen_tokenlar_benzersiz():
     tokens = {store.get_or_create_token("IP_ADDRESS", f"10.0.0.{i}") for i in range(50)}
     assert len(tokens) == 50
     assert all(re.fullmatch(r"msk-ip-\d{7}", t) for t in tokens)
+
+
+# ── önbellek ve toplu çözme ──────────────────────────────────────────
+
+def test_cok_tokenli_metin_tek_seferde_cozulur():
+    tokens = [store.get_or_create_token("IP_ADDRESS", f"10.0.0.{i}") for i in range(600)]
+    text = " ".join(tokens)
+    restored = store.unmask_text(text)
+    assert restored == " ".join(f"10.0.0.{i}" for i in range(600))
+
+
+def test_silinen_token_onbellekten_de_dusurulur():
+    token = store.get_or_create_token("IP_ADDRESS", "10.1.2.3")
+    assert store.unmask_text(token) == "10.1.2.3"
+
+    store.delete_token(token)
+    assert store.get_original(token) is None
+    assert store.unmask_text(token) == token
+
+
+def test_kasa_temizlendikten_sonra_yeni_token_uretilir():
+    first = store.get_or_create_token("IP_ADDRESS", "10.9.9.9")
+    store.clear_all()
+    second = store.get_or_create_token("IP_ADDRESS", "10.9.9.9")
+    assert store.get_original(second) == "10.9.9.9"
+    assert store.get_original(first) is None or first == second

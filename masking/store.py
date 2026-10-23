@@ -5,6 +5,7 @@ import json
 import random
 import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -46,15 +47,55 @@ def type_slug(entity_type: str) -> str:
     return slug[:16] or "data"
 
 
-@contextmanager
-def _connect():
+_local = threading.local()
+
+# Aynı değer her zaman aynı token'ı aldığı için eşleşmeler süreç içinde
+# önbelleklenebilir. Tabloyu değiştiren işlemler önbelleği boşaltır.
+_token_cache: dict[tuple[str, str], str] = {}
+_original_cache: dict[str, str] = {}
+
+# SQLite'ın tek sorgudaki parametre sınırı; IN (...) listeleri bu boyutta bölünür.
+_MAX_PARAMS = 500
+
+
+def _connection() -> sqlite3.Connection:
+    """İş parçacığı başına bir kez açılan, açık kalan bağlantı.
+
+    Her token için yeni bağlantı açmak 1800 değerli bir dökümde maskelemenin
+    1.1 saniyesini yalnızca bağlantı kurmaya harcıyordu. sqlite3 bağlantıları
+    iş parçacıkları arasında paylaşılamadığı için bağlantı thread-local tutulur.
+    """
+    conn = getattr(_local, "conn", None)
+    # DB_PATH modül düzeyinde değiştirilebiliyor (testler başka bir kasaya
+    # yöneltiyor); bağlantı hangi dosyaya açıldığıyla birlikte saklanır ki yol
+    # değiştiğinde eski dosyaya yazmaya devam etmesin.
+    if conn is not None and getattr(_local, "path", None) == DB_PATH:
+        return conn
+
+    if conn is not None:
+        conn.close()
+        _clear_caches()
+
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # WAL okuma ile yazmanın birbirini kilitlemesini önler (arayüz ile CLI aynı
+    # kasaya bakabilir); NORMAL her commit'te disk senkronunu beklemez.
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    _local.conn, _local.path = conn, DB_PATH
+    return conn
+
+
+@contextmanager
+def _connect():
+    conn = _connection()
     try:
         yield conn
         conn.commit()
-    finally:
-        conn.close()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def init_db():
@@ -85,36 +126,69 @@ def _generate_token(conn, entity_type: str) -> str:
 
 
 def get_or_create_token(entity_type: str, original_value: str) -> str:
+    key = (entity_type, original_value)
+    cached = _token_cache.get(key)
+    if cached is not None:
+        return cached
+
     with _connect() as conn:
         row = conn.execute(
-            "SELECT token FROM mappings WHERE entity_type = ? AND original_value = ?",
-            (entity_type, original_value),
+            "SELECT token FROM mappings WHERE entity_type = ? AND original_value = ?", key
         ).fetchone()
-        if row:
-            return row["token"]
+        if row is None:
+            # INSERT OR IGNORE + yeniden okuma: iki iş parçacığı aynı değeri aynı anda
+            # maskelerse ikincisi hata almak yerine birincinin token'ını kullanır.
+            conn.execute(
+                "INSERT OR IGNORE INTO mappings (token, entity_type, original_value, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (_generate_token(conn, entity_type), entity_type, original_value,
+                 datetime.utcnow().isoformat()),
+            )
+            row = conn.execute(
+                "SELECT token FROM mappings WHERE entity_type = ? AND original_value = ?", key
+            ).fetchone()
 
-        token = _generate_token(conn, entity_type)
-        conn.execute(
-            "INSERT INTO mappings (token, entity_type, original_value, created_at) VALUES (?, ?, ?, ?)",
-            (token, entity_type, original_value, datetime.utcnow().isoformat()),
-        )
-        return token
+    token = row["token"]
+    _token_cache[key] = token
+    _original_cache[token] = original_value
+    return token
 
 
 def get_original(token: str) -> str | None:
+    if token in _original_cache:
+        return _original_cache[token]
+
     with _connect() as conn:
         row = conn.execute(
             "SELECT original_value FROM mappings WHERE token = ?", (token,)
         ).fetchone()
-        return row["original_value"] if row else None
+    if row is None:
+        return None
+
+    _original_cache[token] = row["original_value"]
+    return row["original_value"]
 
 
 def unmask_text(text: str) -> str:
-    def _replace(match: re.Match) -> str:
-        original = get_original(match.group(0))
-        return original if original is not None else match.group(0)
+    """Metindeki tüm token'ları tek seferde çözer.
 
-    return TOKEN_RE.sub(_replace, text)
+    Token başına ayrı sorgu, uzun bir AI cevabında yüzlerce gidiş-dönüş demekti.
+    """
+    tokens = set(TOKEN_RE.findall(text))
+    missing = [t for t in tokens if t not in _original_cache]
+
+    if missing:
+        with _connect() as conn:
+            for start in range(0, len(missing), _MAX_PARAMS):
+                batch = missing[start : start + _MAX_PARAMS]
+                placeholders = ",".join("?" * len(batch))
+                for row in conn.execute(
+                    f"SELECT token, original_value FROM mappings WHERE token IN ({placeholders})",
+                    batch,
+                ):
+                    _original_cache[row["token"]] = row["original_value"]
+
+    return TOKEN_RE.sub(lambda m: _original_cache.get(m.group(0), m.group(0)), text)
 
 
 def list_all() -> list[dict]:
@@ -125,15 +199,23 @@ def list_all() -> list[dict]:
         return [dict(row) for row in rows]
 
 
+def _clear_caches() -> None:
+    _token_cache.clear()
+    _original_cache.clear()
+
+
 def delete_token(token: str) -> bool:
     with _connect() as conn:
         cursor = conn.execute("DELETE FROM mappings WHERE token = ?", (token,))
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+    _clear_caches()
+    return deleted
 
 
 def clear_all():
     with _connect() as conn:
         conn.execute("DELETE FROM mappings")
+    _clear_caches()
 
 
 def export_csv(path: str):

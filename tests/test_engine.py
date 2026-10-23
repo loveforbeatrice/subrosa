@@ -148,3 +148,59 @@ def test_turkce_karakterli_metin_bozulmaz():
     original = "Şirket sunucusu 10.0.0.1 çalışmıyor, ığüşöç"
     restored = store.unmask_text(mask(original))
     assert restored == original
+
+
+# ── satır satır analiz (CHUNK_MIN_LINES) ─────────────────────────────
+
+def test_bolunmus_analiz_tek_parca_ile_ayni_sonucu_verir():
+    """Büyük metin satır satır analiz edilir; bulunan alanlar değişmemeli."""
+    from masking import engine
+
+    rows = [
+        f"{1000 + i} | Ahmet Yilmaz {i} | ahmet{i}@firma.com | 192.168.1.{i % 255}:8080 | Aciklama {i}"
+        for i in range(40)
+    ]
+    text = "\n".join(rows)
+    assert text.count("\n") + 1 >= engine.CHUNK_MIN_LINES
+
+    chunked = analyze_spans(text)
+    original_limit = engine.CHUNK_MIN_LINES
+    engine.CHUNK_MIN_LINES = 10**9  # bölmeyi kapat
+    try:
+        whole = analyze_spans(text)
+    finally:
+        engine.CHUNK_MIN_LINES = original_limit
+
+    assert chunked == whole
+
+
+def test_bolunmus_analiz_gidis_donusu_bozmaz():
+    rows = [f"satir {i}: mail kullanici{i}@firma.com ip 10.0.0.{i % 255}" for i in range(40)]
+    original = "\n".join(rows)
+
+    masked = mask(original)
+    assert "kullanici7@firma.com" not in masked
+    assert store.unmask_text(masked) == original
+
+
+# ── URL yanlış pozitifleri ───────────────────────────────────────────
+
+@pytest.mark.parametrize("text", [
+    "masking/engine.py dosyasina bak",
+    "README.md guncellendi",
+    "run.sh ve setup.sh calistirildi",
+    "main.rs ile lib.rs derlendi",
+])
+def test_dosya_adlari_url_sayilmaz(text):
+    """Ülke uzantısı listesinde py/md/sh/rs de var; dosya adları maskelenmemeli."""
+    assert mask(text) == text
+
+
+@pytest.mark.parametrize("text,leak", [
+    ("adres https://ornek.com/sayfa", "ornek.com"),
+    ("siteye www.ornek.com uzerinden gir", "www.ornek.com"),
+])
+def test_gercek_adresler_hala_maskelenir(text, leak):
+    masked = mask(text)
+    assert leak not in masked
+    assert "URL" in {s["entity_type"] for s in analyze_spans(text)}

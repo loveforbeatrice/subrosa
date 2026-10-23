@@ -185,3 +185,108 @@ def test_pipe_kaydi_cok_satirda_tutarli():
     assert lines[0] == lines[2]          # aynı içerik aynı token'lar
     assert lines[0] != lines[1]
     assert store.unmask_text(masked) == original
+
+
+# ── kural doğrulama ──────────────────────────────────────────────────
+
+def test_bozuk_regex_kaydedilemez(tmp_path):
+    """Geçersiz desen dosyaya yazılırsa motor bir daha kurulamaz; kayıt önce denetlenir."""
+    from masking.recognizers import upsert_rule_definition
+
+    config = tmp_path / "patterns.json"
+    with pytest.raises(ValueError):
+        upsert_rule_definition(
+            {"entity_type": "X", "patterns": [{"name": "x", "regex": "([a-z"}]},
+            config_path=config,
+        )
+    assert not config.exists()
+
+
+def test_bos_dizgeyle_eslesen_regex_reddedilir(tmp_path):
+    from masking.recognizers import upsert_rule_definition
+
+    with pytest.raises(ValueError):
+        upsert_rule_definition(
+            {"entity_type": "X", "patterns": [{"name": "x", "regex": r"\d*"}]},
+            config_path=tmp_path / "patterns.json",
+        )
+
+
+def test_desensiz_ve_listesiz_kural_reddedilir(tmp_path):
+    from masking.recognizers import upsert_rule_definition
+
+    with pytest.raises(ValueError):
+        upsert_rule_definition(
+            {"entity_type": "X", "patterns": []}, config_path=tmp_path / "patterns.json"
+        )
+
+
+def test_bozuk_kural_ice_aktarmada_da_reddedilir(tmp_path):
+    from masking.recognizers import import_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    with pytest.raises(ValueError):
+        import_rule_definitions(
+            [{"entity_type": "X", "patterns": [{"name": "x", "regex": "(("}]}],
+            mode="merge",
+            config_path=config,
+        )
+
+
+# ── deny_list / enabled / multiline ──────────────────────────────────
+
+def test_deny_list_regex_yazmadan_maskeler(tmp_path):
+    from masking.recognizers import load_custom_recognizers, save_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    save_rule_definitions(
+        [{"entity_type": "MUSTERI", "deny_list": ["Acme Holding", "Beta Ltd"]}],
+        config_path=config,
+    )
+    (recognizer,) = load_custom_recognizers(config_path=config)
+    results = recognizer.analyze("Acme Holding ile Beta Ltd görüştü", ["MUSTERI"])
+    assert len(results) == 2
+
+
+def test_kapatilan_kural_yuklenmez(tmp_path):
+    from masking.recognizers import load_custom_recognizers, save_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    save_rule_definitions(
+        [
+            {"entity_type": "A", "patterns": [{"name": "a", "regex": r"a\d+"}], "enabled": False},
+            {"entity_type": "B", "patterns": [{"name": "b", "regex": r"b\d+"}]},
+        ],
+        config_path=config,
+    )
+    types = [r.supported_entities[0] for r in load_custom_recognizers(config_path=config)]
+    assert types == ["B"]
+
+
+def test_nokta_varsayilan_olarak_satir_sonunu_gecmez(tmp_path):
+    """DOTALL yalnızca multiline kurallarında açılır; aksi hâlde alan satırda biter."""
+    from masking.recognizers import load_custom_recognizers, save_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    rule = {"entity_type": "SEG", "patterns": [{"name": "s", "regex": r"<.+>"}]}
+    save_rule_definitions([rule], config_path=config)
+    (recognizer,) = load_custom_recognizers(config_path=config)
+    text = "<bir\niki>"
+    assert recognizer.analyze(text, ["SEG"]) == []
+
+    save_rule_definitions([{**rule, "multiline": True}], config_path=config)
+    (multiline,) = load_custom_recognizers(config_path=config)
+    assert len(multiline.analyze(text, ["SEG"])) == 1
+
+
+def test_rules_span_lines_yalnizca_etkin_multiline_kurali_sayar(tmp_path):
+    from masking.recognizers import rules_span_lines, save_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    rule = {"entity_type": "A", "patterns": [{"name": "a", "regex": r"a.+"}], "multiline": True}
+
+    save_rule_definitions([rule], config_path=config)
+    assert rules_span_lines(config_path=config) is True
+
+    save_rule_definitions([{**rule, "enabled": False}], config_path=config)
+    assert rules_span_lines(config_path=config) is False
