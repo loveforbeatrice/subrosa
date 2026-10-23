@@ -21,3 +21,9 @@ lookup_table.json
 # test ve derleme artıkları
 .pytest_cache/
 __pycache__/
+
+# Scraper çıktıları (alarm listeleri, pattern CSV'leri, loglar)
+scraper/runs/
+scraper/out.csv
+sightline-scraper.zip
+scraper/reference/
