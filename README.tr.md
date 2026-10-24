@@ -79,8 +79,9 @@ altındaki seçiciden değiştirilebilir.
 |---|---|
 | **Maskele** | Metin girilir, tespit edilen alanlar token'larla değiştirilir. |
 | **Geri dönüştür** | Token içeren metin girilir, orijinal değerler geri getirilir. |
+| **Karşılaştır** | İki kaynak (maskeli veya ham) kayıt kayıt, alan alan karşılaştırılır. |
 | **Kasa** | Token ile orijinal değer eşlemeleri; arama, filtreleme ve dışa aktarma. |
-| **Kurallar** | Özel veri formatları tanımlanır, dışa ve içe aktarılır. |
+| **Kurallar** | Maskeleme türleri etkileşimli olarak kurulur, düzenlenir, dışa ve içe aktarılır. |
 
 Her iki sekme de butonsuz çalışır: metni yapıştırdığınızda sonuç kendiliğinden gelir.
 
@@ -120,7 +121,12 @@ cat app.log | ./subrosa mask > masked.log     # dosyayı maskele
 ./subrosa unmask < cevap.txt                  # yapay zekâ cevabını geri çevir
 ./subrosa mask --stats < app.log              # özeti stderr'e yaz
 ./subrosa mask --json < app.log               # maskeli metin ve istatistik JSON olarak
+./subrosa mask --relations < envanter.txt     # benzerlik notunu ekle (yalnızca token)
+./subrosa mask --workers 4 < buyuk.log        # analiz süreci sayısı
 ```
+
+Büyük dosyalar okundukça bloklar hâlinde maskelenir, bellek kullanımı dosya boyutuyla
+büyümez; çıktı dosyayı tek seferde maskelemekle aynıdır.
 
 Arayüzdeki elle düzeltmeler burada da geçerlidir:
 
@@ -204,13 +210,118 @@ maskeler; pipe'lar ve boşluklar yerinde kalır. `a 4821|Acme AS|ME_150M_P` sat�
 gelir (`RECORD_ID` ilk pipe'tan önceki sayı, `DESCRIPTION` sonraki her alan); veriniz pipe
 kullanmıyorsa `config/patterns.json` içinden kaldırabilirsiniz.
 
+### Yapılandırılmış kayıtlar: anlam yüklenmiş alanlar
+
+Bazı değerler tek bir değer değil, bir kayıttır — örneğin bir devre envanteri satırı:
+
+```
+ABCDE LTD ŞTİ | 50M | METRO_ETHERNET
+```
+
+Satırın tamamını tek token'la maskelemek her şeyi gizler; analizde hâlâ gereken bilgi de
+gider (kapasite aynı mı? hizmet türü aynı mı?). *Kayıt kuralı* eşleşmeyi alanlara ayırır;
+her alana bir **anlam** (tip) ve bir **eylem** verilir:
+
+| Alan | Anlam | Eylem | Sonuç |
+|---|---|---|---|
+| `musteri` | Müşteri | maskele | `msk-cust-4821930-1` |
+| `kapasite` | Bant genişliği | koru | `50M` |
+| `tur` | Hizmet türü | koru | `METRO_ETHERNET` |
+
+Kurallar sekmesinde **Yeni kural** regex yazmadan, adım adım kurar: örnek satırları yapıştırın,
+biçim (basit değer / kayıt / regex) kendiliğinden önerilir; kayıtta alanlar otomatik ayrılır
+(örneğin herhangi bir kısmı fareyle seçilip **Alan yap** ile de alan olur), her alana anlam ve
+eylem verilir, desen sizin için oluşturulur. İsimli gruplar içeren bir regex'ten de başlanabilir —
+**Örnek üret** eşleşen bir örnek çıkarır — ve kural kaydedilmeden önce istenen sayıda satır
+üzerinde canlı denenir. Kurallar sonradan düzenlenebilir.
+
+Bir alanın token'ı yalnızca anlamına ve değerine bağlı olduğundan, alanı *Müşteri* olarak
+eşleyen her kural ve her kaynakta aynı müşteri aynı token'ı alır: envanter dökümünden ve
+alarm kaydından gelen maskeli veri karşılaştırılabilir kalır.
+
+*Koru* olarak işaretlenen alanlar görünür kalır ve diğer özel kurallardan (pipe alanı kuralı
+gibi) korunur. Öntanımlı tespitler (e-posta, IP, kart, …) içlerinde yine çalışır; gevşek bir
+desen kişisel veri sızdıramaz. Eşleşmenin alan olmayan kısımları normal taranır. Kural satır
+sınırını aşabilir olarak işaretlenmedikçe bir kayıt tek satırda eşleşir; böylece sonuç büyük bir
+dosyanın bloklara nasıl bölündüğüne bağlı olmaz.
+
+### Anlamlar: eşdeğerlik ve aile
+
+Bir anlam, değerlerin nasıl karşılaştırılacağını belirler. İki ayarı vardır:
+
+- **Eşdeğerlik** — aynı şeyin farklı yazımları: `50M`, `50 Mbps`, `0.05G`; `ABCDE Ltd. Şti.` ile
+  `abcde ltd sti`.
+- **Aile** — kökü aynı, değeri farklı olanlar. Gruplanan bir anlamın değerleri aynı token
+  gövdesini paylaşır, yalnızca üye numarası farklıdır:
+
+  ```
+  ABCDE LTD ŞTİ   → msk-cust-4821930-1
+  ABCDE Telekom   → msk-cust-4821930-2      kök "abcde"
+  Mavi Holding    → msk-cust-7710042-1
+  ```
+
+  Maskeli metni okuyan — siz ya da bir yapay zekâ — ilk ikisinin birbirine ait olduğunu, iki
+  adı da görmeden anlar. Şirket kökü yasal biçimleri (Ltd, Şti, A.Ş., GmbH …) ve genel sektör
+  kelimelerini (Telekom, Bilişim, Holding …) atar, Türkçe büyük-küçük harf farkını yok sayar.
+
+Öntanımlı anlamlar: Müşteri (köke göre gruplanır), Bant genişliği (kanonik kapasiteye göre
+gruplanır), Hizmet türü, Devre no, Lokasyon, Metin, Sayı. Tespit tipleri de anlamlar
+panelinden gruplanabilir — IP adresleri /24 ağına, e-posta adresleri alan adına göre. Yeni
+anlamlar `config/types.json` dosyasında tutulur. Kasadaki token'lar hiç değişmez; yeni bir
+ayar bundan sonra maskelenen değerlere uygulanır.
+
+### Benzerlik notu
+
+**Benzerlik notu** açıkken (komut satırında `--relations`), maskeleme sonuna ilişkili
+token'ları — değerleri asla — listeleyen kısa bir blok ekler; yalnızca ad benzeri anlamlar için:
+
+```
+# subrosa · benzerlikler (yalnızca token, orijinal değer yok)
+msk-cust-4821930-1 ~ msk-cust-5530118-1  similar 0.86
+```
+
+Bu, token gövdesinin yakalayamadığını kapsar: yazımı yakın ama farklı ailelere düşen değerler
+(`ABCDE` / `ABCDEE`). Devre numarası gibi kodlar hariç tutulur; yazım benzerliği
+tanımlayıcılar hakkında bir şey söylemez.
+
+### İki kaynağı karşılaştırma
+
+**Karşılaştır** sekmesi iki metin alır (maskeli, ham veya karışık), token'ları yerelde geri
+çevirir, kayıt kurallarıyla kayıtları çıkarır ve iki kaynak arasında eşleştirir. Her alan için
+bir ilişki verilir: aynı, eşdeğer (`50M` = `50 Mbps`), aynı kök, benzer (puanla) ya da farklı
+(sayılarda farkla birlikte, `50M → 100M (×2)`). Kayıt dışında bulunan değerler de aynı şekilde
+ilişkilendirilir. Karşılaştırma kasaya hiçbir şey yazmaz.
+
 ### Kuralların taşınması
 
 Kurallar `config/patterns.json` dosyasında tutulur ve arayüzden JSON olarak dışa
-aktarılabilir. İçe aktarma iki biçimde çalışır: *birleştirme* mevcut kuralları korur ve aynı
-adlı olanları günceller, *üzerine yazma* mevcut kuralların tamamını değiştirir.
+aktarılabilir. Dışa aktarılan dosya anlamlarınızı da (`config/types.json`) taşır; böylece
+*Müşteri* alanı karşı tarafta da aynı şekilde gruplanır. Eski dışa aktarımlar (düz kural
+listesi) de içe aktarılabilir. İçe aktarma iki biçimde çalışır: *birleştirme* mevcut kuralları
+korur ve aynı adlı olanları günceller, *üzerine yazma* mevcut kuralların tamamını değiştirir.
+Hiçbir şey yazılmadan önce her kural doğrulanır.
 
 Bu dosya yalnızca desen tanımlarını içerir, maskelenmiş hiçbir veri taşımaz.
+
+---
+
+## Performans
+
+Maskeleme büyük kayıt ve döküm dosyalarına ölçeklenir:
+
+- Satırlar birbirinden bağımsız analiz edilir; tekrar eden satırlar bir kez analiz edilir,
+  büyük girdiler çalışan süreçlere dağıtılır (`SUBROSA_WORKERS`, öntanımlı: CPU sayısı − 1, en
+  fazla 6; `1` kapatır). Süreçler gerektiğinde başlar, iki dakika boşta kalınca kapanır.
+- Telefon tanıyıcısı, hiçbir numara planında geçerli numara olamayacak kadar kısa rakam
+  gruplarını ayrıştırmadan atlar; sınır numara planı verisinden gelir, sonuç değişmez.
+- Bir belgenin tüm token'ları tek kasa işleminde okunur ve oluşturulur.
+- Komut satırında, satırlar arası kural içermeyen girdi bloklar hâlinde maskelenir; bellek
+  kullanımı dosya boyutuyla büyümez.
+- Arayüz kasayı sunucuda sayfalar ve her çalıştırmadan sonra yeniden yüklemez.
+
+Apple M1 Pro üzerinde 50.000 satırlık karışık bir kayıt (IP, e-posta, telefon, kart, IBAN)
+saniyede yaklaşık 7.800 satır hızla maskelenir (öncesinde yaklaşık 2.000); 20.000 kaydı
+20.000 kayıtla karşılaştırmak 3 saniyenin altında sürer.
 
 ---
 
@@ -219,12 +330,15 @@ Bu dosya yalnızca desen tanımlarını içerir, maskelenmiş hiçbir veri taş�
 ```
 server.py              HTTP API ve arayüz sunumu (FastAPI)
 masking/
-  engine.py            analiz, maskeleme, geri dönüştürme
-  recognizers.py       kural yükleme ve örneklerden desen türetme
-  operators.py         tespit edilen değeri token'a çeviren bileşen
+  engine.py            analiz, kayıt alanları, maskeleme, geri dönüştürme, karşılaştırma
+  recognizers.py       kural yükleme, doğrulama ve örneklerden desen türetme
+  semantics.py         anlamlar: token etiketi, eşdeğerlik ve aile normalleştiricileri
+  builder.py           kural kurucu: örnek üretme, alanlara ayırma, regex oluşturma
+  similarity.py        değer ve kayıt benzerliği
   store.py             token–değer kasası (SQLite)
 web/                   arayüz; harici bağımlılık içermeyen HTML, CSS ve JavaScript
 config/patterns.json   özel kural tanımları
+config/types.json      özel anlamlar (isteğe bağlı)
 ```
 
 Tespit katmanı [Microsoft Presidio](https://github.com/microsoft/presidio) üzerine kuruludur.
@@ -238,14 +352,18 @@ Arayüzün kullandığı uç noktalar dışarıdan da çağrılabilir.
 | Uç nokta | İşlevi |
 |---|---|
 | `POST /api/preview` | Metni analiz eder, token üretmez ve kasaya yazmaz |
-| `POST /api/mask` | Metni maskeler, eşlemeleri kasaya yazar |
+| `POST /api/mask` | Metni maskeler, eşlemeleri kasaya yazar (`relations: true` benzerlik notu ekler) |
 | `POST /api/unmask` | Token'ları orijinal değerlerine çevirir |
-| `GET /api/lookup` | Kasadaki eşlemeleri listeler |
+| `POST /api/compare` | İki metni kayıt kayıt, alan alan karşılaştırır |
+| `GET /api/lookup` | Kasada arar, filtreler, sayfalar (`q`, `type`, `family`, `limit`, `offset`) |
+| `GET /api/stats` | Kasa ve kural sayıları |
 | `GET /api/lookup/export` | Kasayı CSV veya JSON olarak dışa aktarır |
 | `DELETE /api/lookup` | Kasayı temizler |
 | `GET /api/rules` | Tanımlı kuralları listeler |
 | `POST /api/rules/infer` | Verilen örneklerden kural türetir |
+| `POST /api/rules/segment` · `compose` · `sample` · `test` | Kural kurucu; hiçbir şey yazmaz |
 | `POST /api/rules` | Kural ekler veya günceller |
+| `GET /api/types` · `POST /api/types` · `DELETE /api/types/{type}` | Anlamlar |
 | `GET /api/rules/export` · `POST /api/rules/import` | Kuralları taşır |
 
 ---
@@ -253,8 +371,11 @@ Arayüzün kullandığı uç noktalar dışarıdan da çağrılabilir.
 ## Sınırlar
 
 - Kişi ve kurum adı tespiti yalnızca İngilizce metinde güvenilirdir.
-- Kurallar arayüzden düzenlenemez; değiştirmek için silinip yeniden oluşturulmaları gerekir.
-- İçe aktarılan kural dosyalarındaki düzenli ifadeler güvenlik açısından denetlenmez.
+- İçe aktarılan kural dosyalarındaki düzenli ifadeler güvenlik açısından denetlenmez; sorunlu
+  bir desen maskelemeyi yavaşlatabilir.
+- Şirket kökü kurala dayalıdır: ayırt edici kelimesi aynı genel kelime olan iki şirket
+  ("Türk Telekom", "Türk Bilişim" → "turk") aynı aileye düşer. Benzerlik puanları yine de
+  ikisini ayırır.
 
 ---
 

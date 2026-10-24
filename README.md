@@ -79,8 +79,9 @@ and can be changed from the switcher at the bottom of the sidebar.
 |---|---|
 | **Mask** | Text is entered and detected fields are replaced with tokens. |
 | **Restore** | Tokenised text is entered and the original values are brought back. |
+| **Compare** | Two sources (masked or raw) are compared record by record and field by field. |
 | **Vault** | Token to original value mappings; search, filter and export. |
-| **Rules** | Custom data formats are defined, exported and imported. |
+| **Rules** | Masking types are built interactively, edited, exported and imported. |
 
 Both tabs work without a button: paste text and the result appears.
 
@@ -121,7 +122,12 @@ cat app.log | ./subrosa mask > masked.log     # mask a file
 ./subrosa unmask < response.txt               # restore an AI response
 ./subrosa mask --stats < app.log              # print a summary to stderr
 ./subrosa mask --json < app.log               # masked text plus statistics as JSON
+./subrosa mask --relations < export.txt       # append similarity hints (tokens only)
+./subrosa mask --workers 4 < huge.log         # number of analysis processes
 ```
+
+Large files are masked in blocks as they are read, so memory use stays flat; the output is
+the same as masking the file in one go.
 
 The manual corrections available in the interface work here too:
 
@@ -206,13 +212,121 @@ is masked — the pipes and spacing stay in place, so `a 4821|Acme AS|ME_150M_P`
 that shape (`RECORD_ID` for the number before the first pipe, `DESCRIPTION` for each field
 after it); remove them from `config/patterns.json` if your data does not use pipes.
 
+### Structured records: fields with a meaning
+
+Some values are records rather than single values — a circuit inventory line, for
+example:
+
+```
+ABCDE LTD ŞTİ | 50M | METRO_ETHERNET
+```
+
+Masking the whole line as one token hides everything, including what you still need for
+the analysis (is it the same capacity? the same service type?). A *record rule* splits
+the match into fields; each field gets a **meaning** (a type) and an **action**:
+
+| Field | Meaning | Action | Result |
+|---|---|---|---|
+| `musteri` | Customer | mask | `msk-cust-4821930-1` |
+| `kapasite` | Bandwidth | keep | `50M` |
+| `tur` | Service type | keep | `METRO_ETHERNET` |
+
+Build one on the Rules tab with **New rule**, step by step and without writing a regex: paste
+example lines, a shape (simple value / record / regex) is suggested automatically; for a record
+the fields are split for you (select any part of the example with the mouse and press **Make
+field** to add your own), you give each field a meaning and an action, and the pattern is
+composed. You can also start from a regex with named groups — **Generate example** produces a
+matching sample — and test the rule live against as many lines as you like before saving.
+Rules can be edited later.
+
+Because a field's token depends only on its meaning and value, the same customer gets the
+same token in every rule and every source that maps it to *Customer*: masked data coming
+from an inventory export and from an alarm log stays comparable.
+
+Fields marked *keep* stay visible and are protected from other custom rules (such as the
+pipe-segment rule). Built-in detectors (e-mail, IP, card, …) still run inside them, so a
+loose pattern cannot leak personal data. Parts of a match that are not fields are scanned
+normally. A record matches within one line unless the rule is allowed to cross line
+boundaries, so the result does not depend on how a large file is split into blocks.
+
+### Meanings: equivalence and families
+
+A meaning decides how values compare. Two settings:
+
+- **Equivalence** — different spellings of the same thing: `50M`, `50 Mbps`, `0.05G`; `ABCDE
+  Ltd. Şti.` and `abcde ltd sti`.
+- **Family** — different values with the same root. Values of a grouped meaning share a
+  token stem and differ only in the member number:
+
+  ```
+  ABCDE LTD ŞTİ   → msk-cust-4821930-1
+  ABCDE Telekom   → msk-cust-4821930-2      root "abcde"
+  Mavi Holding    → msk-cust-7710042-1
+  ```
+
+  Anyone reading the masked text — you or an AI — can tell the first two belong together
+  without seeing either name. Company roots drop legal forms (Ltd, Şti, A.Ş., GmbH …) and
+  generic sector words (Telekom, Bilişim, Holding …) and ignore Turkish casing.
+
+Built-in meanings: Customer (grouped by root), Bandwidth (grouped by canonical capacity),
+Service type, Circuit ID, Site, Text, Number. Detection types can be grouped too — IP
+addresses by /24 network, e-mail addresses by domain — from the meanings panel. New
+meanings live in `config/types.json`. Tokens already in the vault never change; a new
+setting applies to values masked afterwards.
+
+### Similarity hints
+
+With **Similarity note** on (or `--relations` on the command line), masking appends a
+short block that lists related tokens — never the values — for name-like meanings:
+
+```
+# subrosa · benzerlikler (yalnızca token, orijinal değer yok)
+msk-cust-4821930-1 ~ msk-cust-5530118-1  similar 0.86
+```
+
+This covers what the token stem cannot: spellings that are close but fall into different
+families (`ABCDE` / `ABCDEE`). Codes such as circuit numbers are excluded; spelling
+similarity says nothing about identifiers.
+
+### Comparing two sources
+
+The **Compare** tab takes two texts (masked, raw or mixed), restores tokens locally,
+extracts records with the record rules and pairs them across the sources. Every field gets
+a relation: identical, equivalent (`50M` = `50 Mbps`), same root, similar (with a score)
+or different (with the difference for numbers, `50M → 100M (×2)`). Values found outside
+records are related the same way. Comparison never writes to the vault.
+
 ### Moving rules between machines
 
-Rules live in `config/patterns.json` and can be exported as JSON from the interface.
+Rules live in `config/patterns.json` and can be exported as JSON from the interface. The
+export also carries your meanings (`config/types.json`), so a *Customer* field groups the
+same way on the receiving side; older exports (a plain list of rules) still import.
 Importing works in two modes: *merge* keeps existing rules and updates ones with the same
-name, while *overwrite* replaces all of them.
+name, while *overwrite* replaces all of them. Every rule is validated before anything is
+written.
 
 The file contains only pattern definitions and carries no masked data.
+
+---
+
+## Performance
+
+Masking scales to large logs and exports:
+
+- Lines are analysed independently, so repeated lines are analysed once and large inputs
+  are spread over worker processes (`SUBROSA_WORKERS`, default: CPU count − 1, at most 6;
+  `1` disables it). Workers start on demand and stop after two idle minutes.
+- The phone recognizer skips digit groups too short to be a valid number in any numbering
+  plan before parsing them; the bound comes from the numbering-plan metadata, so results
+  are identical.
+- Tokens for a whole document are read and created in one vault transaction.
+- On the command line, input without line-spanning rules is masked in blocks, so memory
+  use does not grow with file size.
+- The interface pages the vault on the server and does not reload it after each run.
+
+On an Apple M1 Pro, a 50,000-line mixed log (IPs, e-mail, phones, cards, IBANs) masks at
+about 7,800 lines/s, against about 2,000 before; comparing 20,000 records with 20,000 takes
+under 3 s.
 
 ---
 
@@ -221,12 +335,15 @@ The file contains only pattern definitions and carries no masked data.
 ```
 server.py              HTTP API and interface hosting (FastAPI)
 masking/
-  engine.py            analysis, masking, restoring
-  recognizers.py       rule loading and pattern derivation from examples
-  operators.py         component that turns a detected value into a token
+  engine.py            analysis, record fields, masking, restoring, comparison
+  recognizers.py       rule loading, validation and pattern derivation from examples
+  semantics.py         meanings: token labels, equivalence and family normalisers
+  builder.py           rule builder: example generation, field splitting, regex composing
+  similarity.py        value and record similarity
   store.py             token–value vault (SQLite)
 web/                   interface; HTML, CSS and JavaScript with no external dependencies
 config/patterns.json   custom rule definitions
+config/types.json      custom meanings (optional)
 ```
 
 The detection layer is built on [Microsoft Presidio](https://github.com/microsoft/presidio).
@@ -240,14 +357,18 @@ The endpoints used by the interface can also be called directly.
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/preview` | Analyses text without generating tokens or writing to the vault |
-| `POST /api/mask` | Masks text and records the mappings |
+| `POST /api/mask` | Masks text and records the mappings (`relations: true` adds similarity hints) |
 | `POST /api/unmask` | Turns tokens back into their original values |
-| `GET /api/lookup` | Lists the mappings in the vault |
+| `POST /api/compare` | Compares two texts record by record and field by field |
+| `GET /api/lookup` | Searches, filters and pages the vault (`q`, `type`, `family`, `limit`, `offset`) |
+| `GET /api/stats` | Vault and rule counts |
 | `GET /api/lookup/export` | Exports the vault as CSV or JSON |
 | `DELETE /api/lookup` | Clears the vault |
 | `GET /api/rules` | Lists the defined rules |
 | `POST /api/rules/infer` | Derives a rule from the given examples |
+| `POST /api/rules/segment` · `compose` · `sample` · `test` | Rule builder; never write anything |
 | `POST /api/rules` | Adds or updates a rule |
+| `GET /api/types` · `POST /api/types` · `DELETE /api/types/{type}` | Meanings |
 | `GET /api/rules/export` · `POST /api/rules/import` | Moves rules between machines |
 
 ---
@@ -255,8 +376,11 @@ The endpoints used by the interface can also be called directly.
 ## Limitations
 
 - Person and organisation name detection is only reliable in English text.
-- Rules cannot be edited from the interface; they must be deleted and recreated to change.
-- Regular expressions in imported rule files are not checked for safety.
+- Regular expressions in imported rule files are not checked for safety; a pathological
+  pattern can make masking slow.
+- Company roots are rule-based: two companies whose distinctive word is the same generic
+  word ("Türk Telekom", "Türk Bilişim" → "turk") share a family. Similarity scores still
+  tell them apart.
 
 ---
 
