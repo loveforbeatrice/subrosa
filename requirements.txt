@@ -1,5 +1,7 @@
 presidio-analyzer
 presidio-anonymizer
 spacy>=3.7,<3.8
+# spaCy 3.7 numpy 1.x ile derlenmiş; numpy 2 kurulursa içe aktarma çöker.
+numpy<2
 fastapi
 uvicorn[standard]

@@ -1,0 +1,946 @@
+{
+ "_aciklama": "Doğruluk derlemi; tüm değerler kurgusaldır. records: kullanıcının devre kaydı biçimi, fields beklenen alan değerleri (boş hücre null), prefix kayda katılmayan zaman damgası, fixed eski sabit genişlikli kuralın da doğru ayırdığı hizalı satır. prose/other: kayıt olmayan satırlar; gt metindeki sırayla [değer, etiket, eylem], eylem mask (maskelenmeli), keep (açık kalmalı) ya da dontcare (ikisi de olur).",
+ "records": [
+  {
+   "id": "ilk_ornek",
+   "text": "100007731204|02-KUZEY LOJISTIK DEPOLAMA A|KADIKOY-MODA SK|ME_20M_M",
+   "fields": {
+    "imt_id": "100007731204",
+    "musteri": "02-KUZEY LOJISTIK DEPOLAMA A",
+    "lokasyon": "KADIKOY-MODA SK",
+    "tur": "ME",
+    "kapasite": "20M"
+   }
+  },
+  {
+   "id": "hizali_dolgulu",
+   "text": "100007731210|ÇINAR MÜHENDİSLİK           |MURATPAŞA           |ME_10M_M",
+   "fields": {
+    "imt_id": "100007731210",
+    "musteri": "ÇINAR MÜHENDİSLİK",
+    "lokasyon": "MURATPAŞA",
+    "tur": "ME",
+    "kapasite": "10M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "alt_cizgili_tur",
+   "text": "642600011111|LİMAN DEPOLAMA HİZMETLERİ|KOCASİNAN|INTERNET_ACCESS_100M_M",
+   "fields": {
+    "imt_id": "642600011111",
+    "musteri": "LİMAN DEPOLAMA HİZMETLERİ",
+    "lokasyon": "KOCASİNAN",
+    "tur": "INTERNET_ACCESS",
+    "kapasite": "100M"
+   }
+  },
+  {
+   "id": "zaman_damgali_metro",
+   "text": "2026-10-21 09:14:07 525700044444|YAPRAK AMBALAJ SAN. TİC.|ÜMRANİYE|METRO_ETHERNET_2M_M",
+   "prefix": "2026-10-21 09:14:07",
+   "fields": {
+    "imt_id": "525700044444",
+    "musteri": "YAPRAK AMBALAJ SAN. TİC.",
+    "lokasyon": "ÜMRANİYE",
+    "tur": "METRO_ETHERNET",
+    "kapasite": "2M"
+   }
+  },
+  {
+   "id": "genis_ayrac_sdwan",
+   "text": "777200022222  |  LİMAN DEPOLAMA HİZMETLERİ  |  ÜMRANİYE  |  SD_WAN_10M_M",
+   "fields": {
+    "imt_id": "777200022222",
+    "musteri": "LİMAN DEPOLAMA HİZMETLERİ",
+    "lokasyon": "ÜMRANİYE",
+    "tur": "SD_WAN",
+    "kapasite": "10M"
+   }
+  },
+  {
+   "id": "hizali_bosluklu_kuyruk",
+   "text": "279900033333|ÇINAR MÜHENDİSLİK           |MURATPAŞA           |ME_2M _M",
+   "fields": {
+    "imt_id": "279900033333",
+    "musteri": "ÇINAR MÜHENDİSLİK",
+    "lokasyon": "MURATPAŞA",
+    "tur": "ME",
+    "kapasite": "2M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "hizali_yaprak",
+   "text": "800700066666|YAPRAK AMBALAJ SAN. TİC.    |MURATPAŞA           |ME_10M_M",
+   "fields": {
+    "imt_id": "800700066666",
+    "musteri": "YAPRAK AMBALAJ SAN. TİC.",
+    "lokasyon": "MURATPAŞA",
+    "tur": "ME",
+    "kapasite": "10M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "hizali_bayrakli",
+   "text": "382600077777|ÇINAR MÜHENDİSLİK           |BAYRAKLI            |ME_50M_M",
+   "fields": {
+    "imt_id": "382600077777",
+    "musteri": "ÇINAR MÜHENDİSLİK",
+    "lokasyon": "BAYRAKLI",
+    "tur": "ME",
+    "kapasite": "50M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "hizali_yer_tutucu",
+   "text": "N/A         |DORUK SAĞLIK HİZMETLERİ A.Ş.|ÜMRANİYE            |ME_10M_M",
+   "fields": {
+    "imt_id": "N/A",
+    "musteri": "DORUK SAĞLIK HİZMETLERİ A.Ş.",
+    "lokasyon": "ÜMRANİYE",
+    "tur": "ME",
+    "kapasite": "10M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "kesik_hucre_p_kuyruk",
+   "text": "100007731207|01-POYRAZ HABERLESME TEKNOLO|ARNAVUTKOY-DEREBOYU|ME_50M_P",
+   "fields": {
+    "imt_id": "100007731207",
+    "musteri": "01-POYRAZ HABERLESME TEKNOLO",
+    "lokasyon": "ARNAVUTKOY-DEREBOYU",
+    "tur": "ME",
+    "kapasite": "50M"
+   }
+  },
+  {
+   "id": "gigabit_p_kuyruk",
+   "text": "100007731211|ACAR TEKSTIL|SISLI|INTERNET_ACCESS_1G_P",
+   "fields": {
+    "imt_id": "100007731211",
+    "musteri": "ACAR TEKSTIL",
+    "lokasyon": "SISLI",
+    "tur": "INTERNET_ACCESS",
+    "kapasite": "1G"
+   }
+  },
+  {
+   "id": "bos_musteri",
+   "text": "100007731212||KADIKOY|ME_100M_M",
+   "fields": {
+    "imt_id": "100007731212",
+    "musteri": null,
+    "lokasyon": "KADIKOY",
+    "tur": "ME",
+    "kapasite": "100M"
+   }
+  },
+  {
+   "id": "bos_lokasyon",
+   "text": "100007731213|ÖZGÜR GIDA LTD. ŞTİ.||ME_10M_M",
+   "fields": {
+    "imt_id": "100007731213",
+    "musteri": "ÖZGÜR GIDA LTD. ŞTİ.",
+    "lokasyon": null,
+    "tur": "ME",
+    "kapasite": "10M"
+   }
+  },
+  {
+   "id": "bos_kimlik",
+   "text": "|ÖZGÜR GIDA LTD. ŞTİ.|ÇANKAYA|ME_10M_M",
+   "fields": {
+    "imt_id": null,
+    "musteri": "ÖZGÜR GIDA LTD. ŞTİ.",
+    "lokasyon": "ÇANKAYA",
+    "tur": "ME",
+    "kapasite": "10M"
+   }
+  },
+  {
+   "id": "crlf_sdwan",
+   "text": "100007731215|ŞEKERCİ İNŞAAT A.Ş.|ÇİĞLİ|SD_WAN_50M_M\r",
+   "fields": {
+    "imt_id": "100007731215",
+    "musteri": "ŞEKERCİ İNŞAAT A.Ş.",
+    "lokasyon": "ÇİĞLİ",
+    "tur": "SD_WAN",
+    "kapasite": "50M"
+   }
+  },
+  {
+   "id": "bosluklu_ayrac",
+   "text": "100007731216 | MAVİ DENİZ TAŞIMACILIK | KARŞIYAKA | ME_20M_M",
+   "fields": {
+    "imt_id": "100007731216",
+    "musteri": "MAVİ DENİZ TAŞIMACILIK",
+    "lokasyon": "KARŞIYAKA",
+    "tur": "ME",
+    "kapasite": "20M"
+   }
+  },
+  {
+   "id": "kisa_2m",
+   "text": "100007731217|ETA ECZA DEPOSU|ÇORLU|ME_2M_M",
+   "fields": {
+    "imt_id": "100007731217",
+    "musteri": "ETA ECZA DEPOSU",
+    "lokasyon": "ÇORLU",
+    "tur": "ME",
+    "kapasite": "2M"
+   }
+  },
+  {
+   "id": "zaman_damgali_internet",
+   "text": "2026-10-22 11:02:44 100007731218|THETA YAZILIM|MASLAK|INTERNET_ACCESS_50M_M",
+   "prefix": "2026-10-22 11:02:44",
+   "fields": {
+    "imt_id": "100007731218",
+    "musteri": "THETA YAZILIM",
+    "lokasyon": "MASLAK",
+    "tur": "INTERNET_ACCESS",
+    "kapasite": "50M"
+   }
+  },
+  {
+   "id": "bosluklu_kuyruk",
+   "text": "100007731219|İOTA HALI SAN.|UŞAK|ME_10M _M",
+   "fields": {
+    "imt_id": "100007731219",
+    "musteri": "İOTA HALI SAN.",
+    "lokasyon": "UŞAK",
+    "tur": "ME",
+    "kapasite": "10M"
+   }
+  },
+  {
+   "id": "yer_tutucu_bitisik",
+   "text": "N/A|KAPPA OTOMOTİV|GEBZE|ME_100M_M",
+   "fields": {
+    "imt_id": "N/A",
+    "musteri": "KAPPA OTOMOTİV",
+    "lokasyon": "GEBZE",
+    "tur": "ME",
+    "kapasite": "100M"
+   }
+  },
+  {
+   "id": "hizali_kesik_gigabit",
+   "text": "100007731221|02-BOGAZICI LOJISTIK VE DEPO|BESIKTAS-SINANPASA M|ME_1G_M",
+   "fields": {
+    "imt_id": "100007731221",
+    "musteri": "02-BOGAZICI LOJISTIK VE DEPO",
+    "lokasyon": "BESIKTAS-SINANPASA M",
+    "tur": "ME",
+    "kapasite": "1G"
+   }
+  },
+  {
+   "id": "hizali_metro",
+   "text": "100007731222|AKDENIZ OTELCILIK TURIZM A.S|MURATPASA/ANTALYA   |METRO_ETHERNET_100M_M",
+   "fields": {
+    "imt_id": "100007731222",
+    "musteri": "AKDENIZ OTELCILIK TURIZM A.S",
+    "lokasyon": "MURATPASA/ANTALYA",
+    "tur": "METRO_ETHERNET",
+    "kapasite": "100M"
+   }
+  },
+  {
+   "id": "hucrede_rakam",
+   "text": "100007731223|NU İLETİŞİM 34 LTD|ESENYURT 2. OSB|ME_50M_M",
+   "fields": {
+    "imt_id": "100007731223",
+    "musteri": "NU İLETİŞİM 34 LTD",
+    "lokasyon": "ESENYURT 2. OSB",
+    "tur": "ME",
+    "kapasite": "50M"
+   }
+  },
+  {
+   "id": "uzun_lokasyon",
+   "text": "100007731224|XI TEKNOLOJİ|ANKARA ÇANKAYA KIZILAY|INTERNET_ACCESS_200M_M",
+   "fields": {
+    "imt_id": "100007731224",
+    "musteri": "XI TEKNOLOJİ",
+    "lokasyon": "ANKARA ÇANKAYA KIZILAY",
+    "tur": "INTERNET_ACCESS",
+    "kapasite": "200M"
+   }
+  },
+  {
+   "id": "crlf_bosluklu_gigabit",
+   "text": "100007731225 | Pİ LOJİSTİK | HADIMKÖY | INTERNET_ACCESS_1G_M\r",
+   "fields": {
+    "imt_id": "100007731225",
+    "musteri": "Pİ LOJİSTİK",
+    "lokasyon": "HADIMKÖY",
+    "tur": "INTERNET_ACCESS",
+    "kapasite": "1G"
+   }
+  },
+  {
+   "id": "hizali_tam_dolu",
+   "text": "100007731226|OMİKRON GIDA SANAYİ VE TİC A|ATAKÖY 7-8-9-10. KIS|ME_10M_M",
+   "fields": {
+    "imt_id": "100007731226",
+    "musteri": "OMİKRON GIDA SANAYİ VE TİC A",
+    "lokasyon": "ATAKÖY 7-8-9-10. KIS",
+    "tur": "ME",
+    "kapasite": "10M"
+   },
+   "fixed": true
+  },
+  {
+   "id": "alt_cizgili_ipvpn",
+   "text": "100007731228|ZETA MADENCİLİK|SOMA|IP_VPN_20M_P",
+   "fields": {
+    "imt_id": "100007731228",
+    "musteri": "ZETA MADENCİLİK",
+    "lokasyon": "SOMA",
+    "tur": "IP_VPN",
+    "kapasite": "20M"
+   }
+  }
+ ],
+ "prose": [
+  {
+   "id": "musteri_ip_devre",
+   "text": "Müşteri LİMAN DEPOLAMA HİZMETLERİ için 100007731204 nolu devrede kesinti var, CPE 10.20.30.40 erişilemiyor.",
+   "gt": [
+    [
+     "LİMAN DEPOLAMA HİZMETLERİ",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "100007731204",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "10.20.30.40",
+     "IP_ADDRESS",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "eposta_telefon",
+   "text": "Contact noc.ops@ornekisp.com.tr or call +90 532 123 45 67 about circuit 100007731222.",
+   "gt": [
+    [
+     "noc.ops@ornekisp.com.tr",
+     "EMAIL_ADDRESS",
+     "mask"
+    ],
+    [
+     "+90 532 123 45 67",
+     "PHONE_NUMBER",
+     "mask"
+    ],
+    [
+     "100007731222",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "bgp_gunlugu",
+   "text": "2026-10-21 09:14:07 BGP neighbor 192.168.10.1 down on IST-KDK-PE01 Gi0/0/1, VLAN 120",
+   "gt": [
+    [
+     "2026-10-21 09:14:07",
+     "TIMESTAMP",
+     "keep"
+    ],
+    [
+     "192.168.10.1",
+     "IP_ADDRESS",
+     "mask"
+    ],
+    [
+     "IST-KDK-PE01",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "Gi0/0/1",
+     "INTERFACE",
+     "keep"
+    ],
+    [
+     "120",
+     "VLAN",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "kapasite_artisi",
+   "text": "Kapasite artışı: ACAR TEKSTIL devresi ME_10M_M -> ME_100M_M olarak güncellendi.",
+   "gt": [
+    [
+     "ACAR TEKSTIL",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "ME_10M_M",
+     "SERVICE",
+     "keep"
+    ],
+    [
+     "ME_100M_M",
+     "SERVICE",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "ip_port",
+   "text": "Ticket #48213: customer reports packet loss on 100M link, MPLS PE 172.16.5.9:830 reachable",
+   "gt": [
+    [
+     "48213",
+     "TICKET",
+     "dontcare"
+    ],
+    [
+     "100M",
+     "BANDWIDTH",
+     "keep"
+    ],
+    [
+     "172.16.5.9:830",
+     "IP_PORT",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "sabit_hat",
+   "text": "Arıza kaydı açıldı: ÇINAR MÜHENDİSLİK / MURATPAŞA lokasyonu, irtibat 0212 555 12 34.",
+   "gt": [
+    [
+     "ÇINAR MÜHENDİSLİK",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "MURATPAŞA",
+     "SITE",
+     "mask"
+    ],
+    [
+     "0212 555 12 34",
+     "PHONE_NUMBER",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "eposta_devre_kodu",
+   "text": "Saha ekibi ahmet.yilmaz@firma.com.tr adresine bilgi verdi, devre no IST/ME/004521",
+   "gt": [
+    [
+     "ahmet.yilmaz@firma.com.tr",
+     "EMAIL_ADDRESS",
+     "mask"
+    ],
+    [
+     "IST/ME/004521",
+     "CIRCUIT_ID",
+     "dontcare"
+    ]
+   ]
+  },
+  {
+   "id": "yalniz_acik",
+   "text": "Link flap 3 times between 09:00 and 09:30 on port 3/1/2",
+   "gt": [
+    [
+     "3",
+     "COUNT",
+     "keep"
+    ],
+    [
+     "09:00",
+     "TIME",
+     "keep"
+    ],
+    [
+     "09:30",
+     "TIME",
+     "keep"
+    ],
+    [
+     "3/1/2",
+     "PORT",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "ping",
+   "text": "Ping to 8.8.8.8 ok, latency 12 ms, loss 0%",
+   "gt": [
+    [
+     "8.8.8.8",
+     "IP_ADDRESS",
+     "mask"
+    ],
+    [
+     "12",
+     "LATENCY",
+     "keep"
+    ],
+    [
+     "0",
+     "LOSS",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "musteri_lokasyon",
+   "text": "Customer DORUK SAĞLIK HİZMETLERİ A.Ş. reported outage at ÜMRANİYE POP",
+   "gt": [
+    [
+     "DORUK SAĞLIK HİZMETLERİ A.Ş.",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "ÜMRANİYE",
+     "SITE",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "ipv6",
+   "text": "IPv6 2001:db8::1 assigned to circuit 100007731212",
+   "gt": [
+    [
+     "2001:db8::1",
+     "IP_ADDRESS",
+     "mask"
+    ],
+    [
+     "100007731212",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "gsm",
+   "text": "Mobile backup SIM +905321234567 activated",
+   "gt": [
+    [
+     "+905321234567",
+     "PHONE_NUMBER",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "kapasite_siparis",
+   "text": "Bandwidth upgraded from 2M to 10M, order ORD-2026-0042",
+   "gt": [
+    [
+     "2M",
+     "BANDWIDTH",
+     "keep"
+    ],
+    [
+     "10M",
+     "BANDWIDTH",
+     "keep"
+    ],
+    [
+     "ORD-2026-0042",
+     "ORDER",
+     "dontcare"
+    ]
+   ]
+  },
+  {
+   "id": "snmp_ip",
+   "text": "SNMP community string reset on 10.0.0.1 by noc team",
+   "gt": [
+    [
+     "10.0.0.1",
+     "IP_ADDRESS",
+     "mask"
+    ]
+   ]
+  }
+ ],
+ "other": [
+  {
+   "id": "alarm_alti_hucre",
+   "text": "2026-10-21 09:14:07|CRITICAL|LINK_DOWN|IST-KDK-PE01|Gi0/0/1|100007731204",
+   "gt": [
+    [
+     "2026-10-21 09:14:07",
+     "TIMESTAMP",
+     "keep"
+    ],
+    [
+     "CRITICAL",
+     "SEVERITY",
+     "keep"
+    ],
+    [
+     "LINK_DOWN",
+     "ALARM",
+     "keep"
+    ],
+    [
+     "IST-KDK-PE01",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "Gi0/0/1",
+     "INTERFACE",
+     "keep"
+    ],
+    [
+     "100007731204",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "alarm_bgp",
+   "text": "2026-10-21 09:15:12|MAJOR|BGP_DOWN|ANK-CNK-PE02|192.168.10.1|AS65001",
+   "gt": [
+    [
+     "2026-10-21 09:15:12",
+     "TIMESTAMP",
+     "keep"
+    ],
+    [
+     "MAJOR",
+     "SEVERITY",
+     "keep"
+    ],
+    [
+     "BGP_DOWN",
+     "ALARM",
+     "keep"
+    ],
+    [
+     "ANK-CNK-PE02",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "192.168.10.1",
+     "IP_ADDRESS",
+     "mask"
+    ],
+    [
+     "AS65001",
+     "ASN",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "alarm_cpu",
+   "text": "ALARM|MINOR|HIGH_CPU|IZM-BRN-AGG01|CPU 91%|2026-10-21",
+   "gt": [
+    [
+     "ALARM",
+     "KIND",
+     "keep"
+    ],
+    [
+     "MINOR",
+     "SEVERITY",
+     "keep"
+    ],
+    [
+     "HIGH_CPU",
+     "ALARM",
+     "keep"
+    ],
+    [
+     "IZM-BRN-AGG01",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "CPU 91%",
+     "METRIC",
+     "keep"
+    ],
+    [
+     "2026-10-21",
+     "DATE",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "alarm_sirali",
+   "text": "1|09:14:07|CRIT|Loss of signal|IST-KDK-PE01|100007731213",
+   "gt": [
+    [
+     "09:14:07",
+     "TIME",
+     "keep"
+    ],
+    [
+     "CRIT",
+     "SEVERITY",
+     "keep"
+    ],
+    [
+     "Loss of signal",
+     "TEXT",
+     "keep"
+    ],
+    [
+     "IST-KDK-PE01",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "100007731213",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "baslik",
+   "text": "ID|MUSTERI|LOKASYON|HIZMET",
+   "gt": [
+    [
+     "MUSTERI",
+     "HEADER",
+     "keep"
+    ],
+    [
+     "LOKASYON",
+     "HEADER",
+     "keep"
+    ],
+    [
+     "HIZMET",
+     "HEADER",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "baslik_alti_hucre",
+   "text": "SEQ|TIME|SEVERITY|TEXT|NODE|CIRCUIT",
+   "gt": [
+    [
+     "SEVERITY",
+     "HEADER",
+     "keep"
+    ],
+    [
+     "CIRCUIT",
+     "HEADER",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "anahtar_deger",
+   "text": "Customer: ACAR TEKSTIL | Site: SISLI | Service: ME_10M_M | Circuit: 100007731211",
+   "gt": [
+    [
+     "ACAR TEKSTIL",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "SISLI",
+     "SITE",
+     "mask"
+    ],
+    [
+     "ME_10M_M",
+     "SERVICE",
+     "keep"
+    ],
+    [
+     "100007731211",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "bilet_dort_hucre",
+   "text": "INC0012345|ÇINAR MÜHENDİSLİK|Packet loss|P2",
+   "gt": [
+    [
+     "INC0012345",
+     "TICKET",
+     "dontcare"
+    ],
+    [
+     "ÇINAR MÜHENDİSLİK",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "Packet loss",
+     "TEXT",
+     "keep"
+    ],
+    [
+     "P2",
+     "PRIORITY",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "sayisal_dort_hucre",
+   "text": "777200022222|777200022223|777200022224|777200022225",
+   "gt": [
+    [
+     "777200022222",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "777200022223",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "777200022224",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "777200022225",
+     "IMT_ID",
+     "mask"
+    ]
+   ]
+  },
+  {
+   "id": "alti_hucreli_kayit",
+   "text": "100007731204|02-KUZEY|KADIKOY|ME_20M_M|AKTIF|2026-10-21",
+   "gt": [
+    [
+     "100007731204",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "02-KUZEY",
+     "CUSTOMER",
+     "dontcare"
+    ],
+    [
+     "KADIKOY",
+     "SITE",
+     "mask"
+    ],
+    [
+     "ME_20M_M",
+     "SERVICE",
+     "keep"
+    ],
+    [
+     "AKTIF",
+     "STATE",
+     "keep"
+    ],
+    [
+     "2026-10-21",
+     "DATE",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "ana_bilgisayarla_baslayan",
+   "text": "IST-KDK-PE01|Gi0/0/1|UP|ME_10M_M",
+   "gt": [
+    [
+     "IST-KDK-PE01",
+     "HOSTNAME",
+     "dontcare"
+    ],
+    [
+     "Gi0/0/1",
+     "INTERFACE",
+     "keep"
+    ],
+    [
+     "UP",
+     "STATE",
+     "keep"
+    ],
+    [
+     "ME_10M_M",
+     "SERVICE",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "uzun_bakim_notu",
+   "text": "Bakım bildirimi: YAPRAK AMBALAJ SAN. TİC. için ÜMRANİYE POP'ta 23 Ekim gecesi 01:00-05:00 arası çalışma yapılacak",
+   "gt": [
+    [
+     "YAPRAK AMBALAJ SAN. TİC.",
+     "CUSTOMER",
+     "mask"
+    ],
+    [
+     "ÜMRANİYE",
+     "SITE",
+     "mask"
+    ],
+    [
+     "01:00-05:00",
+     "TIME",
+     "keep"
+    ]
+   ]
+  },
+  {
+   "id": "uzun_eposta_notu",
+   "text": "Musteri KUZEY LOJISTIK aradi, devre 100007731204 kesik, irtibat ops@ornek.com.tr adresinden saglanacak",
+   "gt": [
+    [
+     "KUZEY LOJISTIK",
+     "CUSTOMER",
+     "dontcare"
+    ],
+    [
+     "100007731204",
+     "IMT_ID",
+     "mask"
+    ],
+    [
+     "ops@ornek.com.tr",
+     "EMAIL_ADDRESS",
+     "mask"
+    ]
+   ]
+  }
+ ]
+}

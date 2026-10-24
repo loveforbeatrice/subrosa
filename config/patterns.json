@@ -34,5 +34,70 @@
       }
     ],
     "context": []
+  },
+  {
+    "entity_type": "A",
+    "description": "B",
+    "patterns": [
+      {
+        "name": "a_pattern",
+        "regex": "\\b\\d+\\b",
+        "score": 0.8
+      }
+    ],
+    "deny_list": [],
+    "context": [],
+    "enabled": true,
+    "multiline": false,
+    "examples": [
+      "1234"
+    ]
+  },
+  {
+    "entity_type": "CIRC_DESC_T",
+    "description": "",
+    "patterns": [
+      {
+        "name": "circ_desc_t_pattern",
+        "regex": "^[ \\t]*(?:\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}[ \\t]+)?(?P<record_id>\\d+)[ \\t]*\\|[ \\t]*(?P<description>[^|\\s](?:[^|\\r\\n]*[^|\\s])?)[ \\t]*\\|[ \\t]*(?P<reference>[^|\\s](?:[^|\\r\\n]*[^|\\s])?)[ \\t]*\\|[ \\t]*(?P<code>\\w+)[ \\t]*$",
+        "score": 1.0
+      }
+    ],
+    "deny_list": [],
+    "context": [],
+    "enabled": true,
+    "multiline": false,
+    "fields": [
+      {
+        "group": "record_id",
+        "type": "IMT_ID",
+        "action": "mask"
+      },
+      {
+        "group": "description",
+        "type": "CUSTOMER",
+        "action": "mask"
+      },
+      {
+        "group": "reference",
+        "type": "LOCATION",
+        "action": "mask"
+      },
+      {
+        "group": "code",
+        "type": "SERVICE_TYPE",
+        "action": "keep"
+      }
+    ],
+    "examples": [
+      "473176305833|SELVİ YAZILIM TEKNOLOJİLERİ|GEBZE|MPLS_VPN",
+      "56718561289635|ÇINAR MÜHENDİSLİK|GEBZE|IP_TRANSIT",
+      "2026-10-21 09:14:07 283177234809|DORUK SAĞLIK HİZMETLERİ A.Ş.|BAYRAKLI|SD_WAN",
+      "917854407873  |  DORUK SAĞLIK HİZMETLERİ A.Ş.  |  BAYRAKLI  |  METRO_ETHERNET",
+      "118733023970|KUZEY LOJİSTİK A.Ş.|NİLÜFER|METRO_ETHERNET",
+      "82541015708891|LİMAN DEPOLAMA HİZMETLERİ|BAYRAKLI|DARK_FIBER",
+      "2026-10-21 09:14:07 505830456463|LİMAN DEPOLAMA HİZMETLERİ|TEPEBAŞI|SD_WAN",
+      "261529674630  |  SELVİ YAZILIM TEKNOLOJİLERİ  |  TEPEBAŞI  |  SD_WAN"
+    ]
   }
 ]

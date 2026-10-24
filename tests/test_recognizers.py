@@ -143,7 +143,7 @@ def test_deger_grubu_yoksa_tam_eslesme_kullanilir():
     assert text[result.start:result.end] == "key=abc123"
 
 
-# ── pipe ile ayrılmış kayıt kuralları (config/patterns.json) ─────────
+# ── pipe ile ayrılmış kayıt kuralları (tests/fixtures/patterns.json) ─
 
 def test_pipe_kaydinda_yalnizca_onek_acikta_kalir():
     from masking import store
@@ -152,8 +152,9 @@ def test_pipe_kaydinda_yalnizca_onek_acikta_kalir():
     masked = mask("a 4821|01-Acme Sirketi AS|MERKEZ-ISTANBUL|ME_150M_P")
     assert masked.startswith("a msk-id-")
     assert masked.count("msk-desc-") == 3
+    # Token'ın rastgele rakamları "4821"i içerebilir; yalnızca token dışı metne bakılır.
     for gizli in ("4821", "Acme", "MERKEZ", "ME_150M_P"):
-        assert gizli not in masked
+        assert gizli not in store.TOKEN_RE.sub("", masked)
 
 
 def test_pipe_kaydinda_bosluklar_ve_ayraclar_yerinde_kalir():
@@ -184,6 +185,19 @@ def test_pipe_kaydi_cok_satirda_tutarli():
     lines = masked.split("\n")
     assert lines[0] == lines[2]          # aynı içerik aynı token'lar
     assert lines[0] != lines[1]
+    assert store.unmask_text(masked) == original
+
+
+def test_crlf_satirindaki_deger_lf_satirindakiyle_ayni_tokeni_alir():
+    """Satır sonundaki '\r' değerin parçası değildir; metinde yerinde kalır."""
+    from masking import store
+    from masking.engine import mask
+
+    original = "ref 12|KUZEY LOJISTIK\r\nref 13|KUZEY LOJISTIK\n"
+    masked = mask(original)
+    first, second = (line.split("|")[1] for line in masked.splitlines())
+    assert first == second and first.startswith("msk-desc-")
+    assert "\r\n" in masked
     assert store.unmask_text(masked) == original
 
 
@@ -233,6 +247,21 @@ def test_bozuk_kural_ice_aktarmada_da_reddedilir(tmp_path):
         )
 
 
+def test_cok_uzun_regex_ice_aktarilamaz_ama_kayitli_olani_yuklenir(tmp_path):
+    from masking.builder import MAX_REGEX
+    from masking.recognizers import load_custom_recognizers, save_rule_definitions
+
+    config = tmp_path / "patterns.json"
+    uzun = {"entity_type": "UZUN", "patterns": [{"name": "u", "regex": "a" * (MAX_REGEX + 1), "score": 0.8}]}
+    # Deneme ve örnek uç noktalarının reddedeceği desen içe aktarmayla da kaydedilmesin.
+    with pytest.raises(ValueError, match="err.regexTooLong"):
+        import_rule_definitions([uzun], mode="merge", config_path=config)
+    assert not config.exists()
+    # Bu denetimden önce dosyaya yazılmış uzun kural yine yüklenir.
+    save_rule_definitions([uzun], config_path=config)
+    assert len(load_custom_recognizers(config_path=config)) == 1
+
+
 # ── deny_list / enabled / multiline ──────────────────────────────────
 
 def test_deny_list_regex_yazmadan_maskeler(tmp_path):
@@ -260,7 +289,8 @@ def test_kapatilan_kural_yuklenmez(tmp_path):
         config_path=config,
     )
     types = [r.supported_entities[0] for r in load_custom_recognizers(config_path=config)]
-    assert types == ["B"]
+    # Özel desenler Presidio'da iç tipleriyle çalışır; motor tipi geri çevirir.
+    assert types == ["B#rule"]
 
 
 def test_nokta_varsayilan_olarak_satir_sonunu_gecmez(tmp_path):
@@ -290,3 +320,16 @@ def test_rules_span_lines_yalnizca_etkin_multiline_kurali_sayar(tmp_path):
 
     save_rule_definitions([{**rule, "enabled": False}], config_path=config)
     assert rules_span_lines(config_path=config) is False
+
+
+@pytest.mark.parametrize(
+    "value, prose",
+    [
+        ("Kuzey Lojistik A.Ş.", "Müşteri Kuzey Lojistik A.Ş. aradı"),
+        ("+905325551234", "arayan +905325551234 hattı"),
+        ("#48213", "kayıt #48213 açıldı"),
+    ],
+)
+def test_noktalamayla_baslayan_ya_da_biten_tek_ornek_kendini_yakalar(value, prose):
+    # \b noktalamanın yanında kelime sınırı değildir; o tarafta (?<!\w)/(?!\w) kullanılır.
+    assert _matches_all(infer([value]), [value, prose])

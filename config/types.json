@@ -1,0 +1,9 @@
+[
+  {
+    "type": "IMT_ID",
+    "label": "IMT_ID",
+    "slug": "imt_id",
+    "normalize": "number",
+    "group": ""
+  }
+]

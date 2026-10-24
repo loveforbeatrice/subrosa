@@ -1,0 +1,38 @@
+[
+  {
+    "entity_type": "IP_PORT",
+    "description": "",
+    "patterns": [
+      {
+        "name": "ip_port_pattern",
+        "regex": "\\b\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+\\b",
+        "score": 0.8
+      }
+    ],
+    "context": []
+  },
+  {
+    "entity_type": "RECORD_ID",
+    "description": "Pipe ile ayrılmış kayıtlarda ilk pipe'tan hemen önceki sayı. Sayıdan önce gelen etiket açıkta kalır.",
+    "patterns": [
+      {
+        "name": "number_before_pipe",
+        "regex": "(?P<value>\\d+)[ \\t]*(?=\\|)",
+        "score": 1.0
+      }
+    ],
+    "context": []
+  },
+  {
+    "entity_type": "DESCRIPTION",
+    "description": "Pipe ile ayrılmış her metin parçası. Pipe'lar ve boşluklar yerinde kalır, yalnızca metin maskelenir.",
+    "patterns": [
+      {
+        "name": "pipe_segment",
+        "regex": "\\|[ \\t]*(?P<value>[^|\\s][^|\\n]*?)[ \\t]*(?=\\||$)",
+        "score": 1.0
+      }
+    ],
+    "context": []
+  }
+]

@@ -93,3 +93,105 @@ def test_vault_clear_onay_ister(capsys):
 def test_rules_infer(capsys):
     _, out, _ = _run(["rules", "infer", "AC-12345", "AC-67890"], capsys)
     assert out.strip().startswith(r"\b")
+
+
+# ── akış, benzerlik notu, kural dosyası biçimi ───────────────────────
+
+def test_akis_modu_tek_seferlik_maskelemeyle_ayni_ciktiyi_verir(tmp_path, capsys, monkeypatch):
+    from masking import cli
+
+    lines = [f"sunucu 10.0.{i // 250}.{i % 250} mail u{i}@ornek.com" for i in range(130)]
+    source = tmp_path / "in.txt"
+    source.write_text("\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+
+    _, whole, _ = _run(["mask", str(source), "--json"], capsys)
+    monkeypatch.setattr(cli, "STREAM_LINES", 7)  # çok sayıda küçük blok
+    _, streamed, _ = _run(["mask", str(source)], capsys)
+    assert streamed == json.loads(whole)["masked"]
+
+
+def test_bos_girdi_akis_modunda_da_reddedilir(tmp_path, capsys):
+    source = tmp_path / "in.txt"
+    source.write_text("\n  \n", encoding="utf-8")
+    code, _, err = _run(["mask", str(source)], capsys)
+    assert code == 1 and "boş" in err
+
+
+def test_benzerlik_notu_ciktinin_sonuna_eklenir(tmp_path, capsys, rules):
+    from tests.test_structured import DEVRE
+
+    rules(DEVRE)
+    source = tmp_path / "in.txt"
+    source.write_text("ABCDE Teknik LTD | 50M | MPLS\nABCDEF Teknik LTD | 1G | MPLS\n", encoding="utf-8")
+    _, out, _ = _run(["mask", str(source), "--relations"], capsys)
+    assert "# subrosa" in out and "ABCDE" not in out
+
+
+def test_kural_listesi_deger_listesi_kurallarini_da_gosterir(capsys, rules):
+    from tests.test_structured import DEVRE
+
+    rules({"entity_type": "MUSTERI", "patterns": [], "deny_list": ["ABCDE", "Mavi"]}, DEVRE)
+    code, out, _ = _run(["rules", "list"], capsys)
+    assert code == 0 and "[2 değer]" in out and "musteri -> CUSTOMER (mask)" in out
+
+
+def test_kural_disa_aktarimi_ice_aktarilabilir(tmp_path, capsys, rules):
+    from tests.test_structured import DEVRE
+
+    rules(DEVRE)
+    target = tmp_path / "rules.json"
+    _run(["rules", "export", "-o", str(target)], capsys)
+    assert json.loads(target.read_text(encoding="utf-8"))["version"] == 2
+    rules()
+    code, _, err = _run(["rules", "import", str(target)], capsys)
+    assert code == 0 and "1 kural" in err
+
+
+def test_eski_bolen_kural_dosyadan_ice_aktarilabilir(tmp_path, capsys, rules):
+    # Hücre bölme denetiminden önce kaydedilmiş kural kişinin kendi dışa aktarımında kalır.
+    from tests.test_structured import SABIT
+
+    rules(SABIT)
+    target = tmp_path / "rules.json"
+    _run(["rules", "export", "-o", str(target)], capsys)
+    rules()
+    code, _, err = _run(["rules", "import", str(target)], capsys)
+    assert code == 0 and "1 kural" in err
+
+
+def test_bitisik_sayili_token_cozulemedi_sanilmaz(tmp_path, capsys):
+    token = store.get_or_create_token("IP_ADDRESS", "10.1.2.3")
+    source = tmp_path / "in.txt"
+    source.write_text(f"connect {token}-8080 now\n", encoding="utf-8")
+    _, out, err = _run(["unmask", str(source)], capsys)
+    assert out == "connect 10.1.2.3-8080 now\n" and err == ""
+
+    source.write_text(f"{token}-8080 msk-ip-1111111", encoding="utf-8")
+    _, _, err = _run(["unmask", str(source)], capsys)
+    assert "1 token kasada bulunamadı: msk-ip-1111111" in err
+
+
+def test_vault_clear_kasayi_bellege_almaz(capsys, monkeypatch):
+    import pytest
+
+    store.get_or_create_token("IP_ADDRESS", "10.0.0.1")
+    monkeypatch.setattr(store, "list_all", lambda: pytest.fail("kasa belleğe alındı"))
+    code, _, err = _run(["vault", "clear"], capsys)
+    assert code == 1 and "1 eşleme silinecek" in err
+    code, _, err = _run(["vault", "clear", "--yes"], capsys)
+    assert code == 0 and "1 eşleme silindi" in err and store.count() == 0
+
+
+def test_akis_modu_benzerlik_istenmedikce_token_biriktirmez(rules):
+    import io
+
+    from masking import cli
+
+    options = {"include_ner": False, "exclude": [], "include": []}
+    source = io.StringIO("sunucu 10.0.0.1\nsunucu 10.0.0.2\n")
+    stats, tokens = cli._mask_stream(source, io.StringIO(), options)
+    assert stats == {"IP_ADDRESS": 2} and tokens == {}
+
+    source.seek(0)
+    _, tokens = cli._mask_stream(source, io.StringIO(), options, relations=True)
+    assert set(tokens.values()) == {"IP_ADDRESS"} and len(tokens) == 2

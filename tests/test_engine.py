@@ -89,6 +89,33 @@ def test_tespitler_cakismaz():
         assert earlier["end"] <= later["start"]
 
 
+def test_her_sayiyi_yakalayan_ozel_kural_ip_ve_telefonu_bolmez(rules):
+    # Skoru yüksek (0.8) ama kısa bir parça, onu içeren doğrulanmış bir değeri (0.6)
+    # "10", "20", "30" diye parçalamamalı: içeren kazanır.
+    rules({"entity_type": "SAYI", "patterns": [{"name": "s", "regex": r"\b\d+\b", "score": 0.8}]})
+    spans = analyze_spans("peer 10.20.30.40 down, irtibat 0532 123 45 67, port 8080")
+    assert [(s["text"], s["entity_type"]) for s in spans] == [
+        ("10.20.30.40", "IP_ADDRESS"), ("0532 123 45 67", "PHONE_NUMBER"), ("8080", "SAYI"),
+    ]
+
+
+def test_alanin_kestigi_yerlesik_tespitin_kisa_kalintisi_atilir(rules):
+    # Kayıt no alanı "07 525700012345" telefonunun çoğunu alınca kalan "07" saatin
+    # saniyesidir, telefon değil; "+90 532 123 45" ise hâlâ telefondur.
+    kayit_no = {"entity_type": "KAYIT_NO", "patterns": [{"name": "k", "regex": r"(?P<no>\d+)[ \t]*\|", "score": 1.0}],
+                "fields": [{"group": "no", "type": "RECORD_ID", "action": "mask"}]}
+    rules(kayit_no)
+
+    def spans(text):
+        return [(s["text"], s["entity_type"]) for s in analyze_spans(text)]
+
+    assert spans("2026-10-21 09:14:07 525700012345|x") == [("525700012345", "RECORD_ID")]
+    assert spans("tel +90 532 123 45 67 | x") == [("+90 532 123 45", "PHONE_NUMBER"), ("67", "RECORD_ID")]
+    # Özel kuralın parçası eskisi gibi her uzunlukta kalır.
+    rules(kayit_no, {"entity_type": "SAAT_NO", "patterns": [{"name": "s", "regex": r"\b\d{2} \d{12}\b", "score": 0.8}]})
+    assert spans("2026-10-21 09:14:07 525700012345|x") == [("07", "SAAT_NO"), ("525700012345", "RECORD_ID")]
+
+
 def test_onizleme_ve_maskeleme_ayni_alanlari_secer():
     text = "10.10.10.10 sunucusu, mail a@b.com, kart 4111 1111 1111 1111"
     spans = analyze_spans(text)

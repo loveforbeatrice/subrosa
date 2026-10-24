@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import argparse
 import csv
+import itertools
 import json
+import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from masking import store
@@ -32,6 +35,15 @@ def _write(content: str, path: str | None) -> None:
         sys.stdout.write(content)
 
 
+@contextmanager
+def _output(path: str | None):
+    if path and path != "-":
+        with open(path, "w", encoding="utf-8") as f:
+            yield f
+    else:
+        yield sys.stdout
+
+
 def _fail(message: str) -> int:
     print(f"hata: {message}", file=sys.stderr)
     return 1
@@ -39,29 +51,83 @@ def _fail(message: str) -> int:
 
 # ── mask / unmask ────────────────────────────────────────────────────
 
+# Akış modunda metin bu kadar satırlık bloklar hâlinde okunup maskelenir; bellek
+# kullanımı dosya boyutundan bağımsız kalır. Blok paralel analizin eşiğinden büyük
+# olmalı ki her blok süreç havuzundan yararlansın.
+STREAM_LINES = 20_000
+
+
+def _blocks(source, size: int = STREAM_LINES):
+    while True:
+        block = "".join(itertools.islice(source, size))
+        if not block:
+            return
+        yield block
+
+
+def _mask_stream(source, out, options: dict, relations: bool = False) -> tuple[dict, dict] | None:
+    """Girdiyi bloklar hâlinde maskeleyip yazar; girdide hiç içerik yoksa None."""
+    from masking.engine import mask_document
+
+    stats: dict[str, int] = {}
+    tokens: dict[str, str] = {}
+    pending = ""  # içerik gelene kadar bekletilen baştaki boş satırlar
+    seen = False
+    for block in _blocks(source):
+        if not seen and not (pending + block).strip():
+            pending += block
+            continue
+        seen = True
+        document = mask_document(pending + block, **options)
+        pending = ""
+        out.write(document["masked"])
+        # Token'lar yalnızca benzerlik notu için gerekir; aksi hâlde bellek girdiyle büyür.
+        if relations:
+            tokens.update(document["tokens"])
+        for entity_type, n in document["stats"].items():
+            stats[entity_type] = stats.get(entity_type, 0) + n
+    return (stats, tokens) if seen else None
+
+
 def cmd_mask(args) -> int:
-    from masking.engine import mask_with_stats
+    from masking import engine
 
-    text = _read(args.file)
-    if not text.strip():
-        return _fail("girdi boş")
-
+    if args.workers:
+        os.environ["SUBROSA_WORKERS"] = str(args.workers)
     include = [{"text": value, "entity_type": "MANUAL"} for value in args.include or []]
-    masked, stats = mask_with_stats(
-        text,
-        include_ner=args.include_ner,
-        exclude=args.exclude or [],
-        include=include,
-    )
+    options = {"include_ner": args.include_ner, "exclude": args.exclude or [], "include": include}
 
-    if args.json:
-        _write(json.dumps({"masked": masked, "stats": stats}, ensure_ascii=False, indent=2), args.output)
+    if not args.json and engine.can_stream(args.include_ner):
+        source = open(args.file, encoding="utf-8") if args.file and args.file != "-" else sys.stdin
+        try:
+            with _output(args.output) as out:
+                result = _mask_stream(source, out, options, args.relations)
+                if result is None:
+                    return _fail("girdi boş")
+                stats, tokens = result
+                if args.relations:
+                    legend = engine.format_legend(engine.find_relations(tokens))
+                    if legend:
+                        out.write("\n" + legend)
+        finally:
+            if source is not sys.stdin:
+                source.close()
     else:
-        _write(masked, args.output)
-        if args.stats:
-            total = sum(stats.values())
-            summary = ", ".join(f"{k}={v}" for k, v in sorted(stats.items()))
-            print(f"{total} alan maskelendi ({summary})", file=sys.stderr)
+        text = _read(args.file)
+        if not text.strip():
+            return _fail("girdi boş")
+        document = engine.mask_document(text, relations=args.relations, **options)
+        stats = document["stats"]
+        if args.json:
+            _write(json.dumps(document, ensure_ascii=False, indent=2), args.output)
+        else:
+            legend = "\n" + document["legend"] if document["legend"] else ""
+            _write(document["masked"] + legend, args.output)
+
+    if args.stats and not args.json:
+        total = sum(stats.values())
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(stats.items()))
+        print(f"{total} alan maskelendi ({summary})", file=sys.stderr)
     return 0
 
 
@@ -70,15 +136,11 @@ def cmd_unmask(args) -> int:
     if not text.strip():
         return _fail("girdi boş")
 
-    restored = store.unmask_text(text)
-
-    found = store.TOKEN_RE.findall(text)
-    unresolved = [tok for tok in set(found) if store.get_original(tok) is None]
+    restored, _, unresolved = store.unmask_with_spans(text)
     if unresolved and not args.quiet:
-        print(
-            f"uyarı: {len(unresolved)} token kasada bulunamadı: {', '.join(sorted(unresolved)[:5])}",
-            file=sys.stderr,
-        )
+        # Çözülemeyen token'lar çıktıda olduğu gibi kalır; adları oradan okunur.
+        names = sorted(set(store.TOKEN_RE.findall(restored)))[:5]
+        print(f"uyarı: {unresolved} token kasada bulunamadı: {', '.join(names)}", file=sys.stderr)
 
     _write(restored, args.output)
     return 0
@@ -88,11 +150,11 @@ def cmd_unmask(args) -> int:
 
 def cmd_vault(args) -> int:
     if args.vault_command == "clear":
-        rows = store.list_all()
+        total = store.count()
         if not args.yes:
-            return _fail(f"{len(rows)} eşleme silinecek; onaylamak için --yes ekleyin")
+            return _fail(f"{total} eşleme silinecek; onaylamak için --yes ekleyin")
         store.clear_all()
-        print(f"{len(rows)} eşleme silindi", file=sys.stderr)
+        print(f"{total} eşleme silindi", file=sys.stderr)
         return 0
 
     rows = store.list_all()
@@ -101,7 +163,7 @@ def cmd_vault(args) -> int:
     elif args.format == "csv":
         target = open(args.output, "w", newline="", encoding="utf-8") if args.output else sys.stdout
         try:
-            writer = csv.DictWriter(target, fieldnames=["token", "entity_type", "original_value", "created_at"])
+            writer = csv.DictWriter(target, fieldnames=store._EXPORT_FIELDS)
             writer.writeheader()
             writer.writerows(rows)
         finally:
@@ -120,11 +182,12 @@ def cmd_vault(args) -> int:
 # ── rules ────────────────────────────────────────────────────────────
 
 def cmd_rules(args) -> int:
+    from masking import semantics
     from masking.recognizers import (
-        CONFIG_PATH,
         import_rule_definitions,
         infer_pattern_from_examples,
         load_rule_definitions,
+        validate_rule_definition,
     )
 
     if args.rules_command == "list":
@@ -135,25 +198,38 @@ def cmd_rules(args) -> int:
             if not rules:
                 print("tanımlı kural yok", file=sys.stderr)
                 return 0
-            lines = [f"{r['entity_type']:<20}  {r['patterns'][0]['regex']}" for r in rules]
+            lines = []
+            for r in rules:
+                # Yalnızca değer listesiyle çalışan kuralların deseni yoktur.
+                summary = r["patterns"][0]["regex"] if r.get("patterns") else f"[{len(r.get('deny_list') or [])} değer]"
+                lines.append(f"{r['entity_type']:<20}  {summary}")
+                for f in r.get("fields") or []:
+                    lines.append(f"{'':<20}    {f['group']} -> {f['type']} ({f.get('action', 'mask')})")
             _write("\n".join(lines) + "\n", args.output)
         return 0
 
     if args.rules_command == "export":
-        content = CONFIG_PATH.read_text(encoding="utf-8") if CONFIG_PATH.exists() else "[]"
-        _write(content, args.output)
+        content = {"version": 2, "rules": load_rule_definitions(), "types": semantics.load_user_types()}
+        _write(json.dumps(content, ensure_ascii=False, indent=2) + "\n", args.output)
         return 0
 
     if args.rules_command == "import":
         try:
-            definitions = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             return _fail(f"dosya okunamadı: {exc}")
-        if not isinstance(definitions, list):
+        # Eski dışa aktarımlar düz kural listesidir; yenileri {rules, types}.
+        definitions = payload if isinstance(payload, list) else payload.get("rules") if isinstance(payload, dict) else None
+        types = payload.get("types") or [] if isinstance(payload, dict) else []
+        if not isinstance(definitions, list) or not isinstance(types, list):
             return _fail("dosya bir kural listesi içermeli")
         try:
+            # Eski bir bölen kural da içe aktarılabilsin; bkz. recognizers.import_rule_definitions.
+            for definition in definitions:
+                validate_rule_definition(definition, check_split=False)
+            semantics.import_types(types)
             count = import_rule_definitions(definitions, mode="replace" if args.replace else "merge")
-        except ValueError as exc:
+        except (ValueError, AttributeError, TypeError) as exc:
             return _fail(str(exc))
         print(f"{count} kural içe aktarıldı", file=sys.stderr)
         return 0
@@ -188,6 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mask.add_argument("--include", action="append", metavar="DEĞER", help="bu değeri de maskele (birden çok kez verilebilir)")
     p_mask.add_argument("--stats", action="store_true", help="özet bilgiyi stderr'e yaz")
     p_mask.add_argument("--json", action="store_true", help="maskeli metni ve istatistiği JSON olarak ver")
+    p_mask.add_argument("--relations", action="store_true", help="benzer değerleri (yalnızca token) sona not olarak ekle")
+    p_mask.add_argument("--workers", type=int, metavar="N", help="paralel analiz süreç sayısı (1: kapalı)")
     p_mask.set_defaults(func=cmd_mask)
 
     p_unmask = sub.add_parser("unmask", parents=[common], help="token'ları orijinal değerlere çevirir")

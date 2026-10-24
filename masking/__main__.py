@@ -8,4 +8,7 @@ warnings.filterwarnings("ignore", message=r".*OpenSSL.*")
 
 from masking.cli import main  # noqa: E402  (uyarı filtresi importtan önce kurulmalı)
 
-sys.exit(main())
+# Paralel analiz süreçleri (spawn) ana modülü yeniden içe aktarabilir; komut
+# yalnızca doğrudan çalıştırıldığında yürüsün.
+if __name__ == "__main__":
+    sys.exit(main())
