@@ -3,20 +3,41 @@
 const $  = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-// Tip etiketi isteğe bağlı eşleşir; eski msk-1023845 biçimi de tanınır.
-const TOKEN_RE = /msk-(?:[a-z0-9_]+-)?\d{7,10}/g;
+// Tip etiketi isteğe bağlı (eski msk-1023845 biçimi de tanınır); gruplanan
+// tiplerde sonda aile üyesi numarası bulunur: msk-cust-4821930-2.
+const TOKEN_RE = /msk-(?:[a-z0-9_]+-)?\d{7,10}(?:-\d{1,6})?/g;
+const FAMILY_RE = /^(msk-(?:[a-z0-9_]+-)?\d{7,10})-(\d{1,6})$/;
+const SLUG_RE = /^msk-([a-z0-9_]+)-\d/;
+
+// Bu boyutun üstünde canlı vurgu her tuşta yüzbinlerce karakterlik HTML kurar;
+// tarayıcı takılır. Maskeleme yine çalışır, yalnızca ayna ve etiketler kapanır.
+const LARGE_TEXT = 300_000;
+// Bu kadar tespitin üstünde "yeni geleni mürekkeple" ayrımı yapılmaz; hepsi düz çizilir.
+const DIFF_CAP = 2000;
+
+// Yapılandırılmış kayıt alanlarına verilen anlamlar; geri kalan yerleşikler tespit tipidir.
+const FIELD_MEANINGS = ['CUSTOMER', 'BANDWIDTH', 'SERVICE_TYPE', 'CIRCUIT_ID', 'SITE', 'TEXT', 'NUMBER'];
+const NORMALIZERS = ['exact', 'lower', 'compact', 'text', 'company', 'number', 'digits', 'bandwidth', 'email_domain', 'ipv4_24'];
 
 const state = {
   view: 'mask',
-  vault: [],
+  stats: { vault: 0, rules: 0 },
+  vault: { rows: [], total: 0, types: {} },
+  vaultQuery: { q: '', types: new Set(), family: '' },
   rules: [],
-  filters: new Set(),
-  search: '',
-  inferred: null,
+  types: [],
+  normalizers: NORMALIZERS,
+  slugTypes: {},
+  // Son maskelemenin token -> tip eşlemesi; çıktıyı renklendirmek için kasanın
+  // tamamını çekmek gerekmesin.
+  tokenTypes: {},
+  lastMask: null,
   // Kullanıcının tespitler üzerinde yaptığı elle düzeltmeler. Konum değil değer
   // tutulur; böylece aynı değerin metindeki tüm geçişleri birlikte davranır.
   exclude: new Set(),
   manual: new Set(),
+  // Son önizlemenin tespit anahtarları; yeni gelenler mürekkeple belirir.
+  previewKeys: new Set(),
 };
 
 /** Önizleme ve maskeleme isteklerinin ortak gövdesi — ikisi aynı sonucu vermeli. */
@@ -31,10 +52,33 @@ function maskPayload(text) {
 
 /* ── Yardımcılar ─────────────────────────────────────── */
 
-const esc = (s) => s.replace(/[&<>"']/g, (c) =>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const icon = (id) => `<svg class="ic"><use href="#${id}"/></svg>`;
+const icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
+
+function debounce(fn, ms) {
+  let timer = null;
+  const run = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+  run.cancel = () => clearTimeout(timer);
+  return run;
+}
+
+/* Gizli pencerede ya da depolama kapalıyken localStorage hata fırlatabilir. */
+const prefs = {
+  get(key) { try { return localStorage.getItem(`subrosa.${key}`); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(`subrosa.${key}`, value); } catch { /* yok say */ } },
+};
+
+/** Sunucu dile bağımlı metin değil sabit kod döndürür (ör. "err.badRegex: …"). */
+function errorText(code, status) {
+  if (typeof code !== 'string' || !code.startsWith('err.')) return t('error.request', { status });
+  const [key, ...rest] = code.split(': ');
+  return rest.length ? `${t(key)}: ${rest.join(': ')}` : t(key);
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -42,56 +86,79 @@ async function api(path, options = {}) {
     ...options,
   });
   if (!res.ok) {
-    let detail = t('error.request', { status: res.status });
-    try {
-      // Sunucu dile bağımlı metin değil, sabit bir hata kodu döndürür
-      // (ör. "err.emptyText"); çeviriyi istemci yapar.
-      const code = (await res.json()).detail;
-      if (code) detail = t(code);
-    } catch { /* gövde JSON değil */ }
-    throw new Error(detail);
+    let code = null;
+    try { code = (await res.json()).detail; } catch { /* gövde JSON değil */ }
+    throw new Error(errorText(code, res.status));
   }
   return res.status === 204 ? null : res.json();
 }
 
+const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+
+/* Sunucu ofsetleri Python kod noktasıdır, JS dizeleri UTF-16; emoji gibi BMP dışı
+   karakterlerden sonra ikisi kayar. Dönüşümün bedeli yalnızca öyle bir metinde ödenir. */
+function utf16At(text) {
+  if (!/[\uD800-\uDFFF]/.test(text)) return (i) => i;
+  const at = [0];
+  for (const ch of text) at.push(at[at.length - 1] + ch.length);
+  return (i) => at[i] ?? text.length;
+}
+
+/** Ters yön: JS (UTF-16) ofsetini sunucuya gidecek kod noktası ofsetine çevirir. */
+const codePointAt = (text, i) => (/[\uD800-\uDFFF]/.test(text) ? [...text.slice(0, i)].length : i);
+
+const TOAST_MAX = 3;
+
 function toast(message, kind = 'ok') {
+  const box = $('#toasts');
+  while (box.children.length >= TOAST_MAX) box.firstElementChild.remove();
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.innerHTML = icon(kind === 'ok' ? 'i-check' : 'i-alert') + `<span>${esc(message)}</span>`;
-  $('#toasts').append(el);
+  box.append(el);
   setTimeout(() => {
     el.classList.add('out');
     setTimeout(() => el.remove(), 200);
-  }, 2600);
+  }, 3200);
 }
 
 function confirmDialog(title, body, confirmLabel) {
   confirmLabel = confirmLabel || t('common.confirm');
+  const opener = document.activeElement;
   return new Promise((resolve) => {
     const scrim = $('#scrim');
     $('#modalTitle').textContent = title;
     $('#modalBody').textContent = body;
     $('#modalConfirm').textContent = confirmLabel;
     scrim.hidden = false;
+    $('#modalCancel').focus();
 
     const done = (value) => {
       scrim.hidden = true;
       $('#modalConfirm').onclick = null;
       $('#modalCancel').onclick = null;
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      opener?.focus?.({ preventScroll: true });
       resolve(value);
     };
-    const onKey = (e) => { if (e.key === 'Escape') done(false); };
+    // Yakalama aşamasında dinlenir ki açık sihirbazın Esc'i de bu diyaloğa gelsin.
+    // Tab iki düğme arasında döner; odak arkadaki görünmez denetimlere kaçmaz.
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        (document.activeElement === $('#modalCancel') ? $('#modalConfirm') : $('#modalCancel')).focus();
+      }
+    };
 
     $('#modalConfirm').onclick = () => done(true);
     $('#modalCancel').onclick = () => done(false);
     scrim.onclick = (e) => { if (e.target === scrim) done(false); };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
   });
 }
 
-async function copyFrom(el, button) {
-  const text = el.textContent;
+async function copyText(text, button) {
   if (!text.trim()) return;
   await navigator.clipboard.writeText(text);
   button.classList.add('is-ok');
@@ -102,26 +169,85 @@ async function copyFrom(el, button) {
   }, 1300);
 }
 
+/* ── Tipler (anlamlar) ───────────────────────────────── */
+
+async function loadTypes() {
+  try {
+    const data = await api('/api/types');
+    state.types = data.types || [];
+    state.normalizers = data.normalizers || NORMALIZERS;
+  } catch { /* sunucu henüz desteklemiyorsa yerleşik etiketlerle devam */ }
+  state.slugTypes = Object.fromEntries(state.types.map((ty) => [ty.slug, ty.type]));
+  document.dispatchEvent(new CustomEvent('typeschange'));
+}
+
+const typeInfo = (type) => state.types.find((ty) => ty.type === type);
+
+/** Kullanıcı etiketi > yerleşik tipin çevirisi > tip adı. */
+function meaningLabel(type) {
+  if (!type) return '';
+  const label = typeInfo(type)?.label;
+  if (label) return label;
+  const key = `meaning.${type}`;
+  const translated = t(key);
+  return translated === key ? type : translated;
+}
+
+const defaultSlug = (type) =>
+  (type || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16) || 'data';
+
+const slugOf = (type) => typeInfo(type)?.slug || defaultSlug(type);
+
 /* ── Görünüm yönlendirme ─────────────────────────────── */
 
+/* Etkin sekmenin gül çubuğu tek bir öğedir; sekmeler arasında kayar. */
+function moveNavBar() {
+  const active = $('.nav-item.is-active');
+  const bar = $('#navBar');
+  if (!active || !bar) return;
+  bar.style.transform = `translateX(${active.offsetLeft}px)`;
+  bar.style.width = `${active.offsetWidth}px`;
+}
+
+/* Görünüm değişimi bir geçiş olarak çizilir: ana alan yer değiştirirken gül çubuğu yeni sekmeye
+   kayar. Tarayıcı desteklemiyorsa ya da hareket azaltılmışsa doğrudan değişir. */
 function showView(name) {
+  const swap = () => swapView(name);
+  const animated = document.startViewTransition && state.view && state.view !== name
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (animated) {
+    const transition = document.startViewTransition(swap);
+    transition.ready.catch(() => {}); // arka arkaya tıklamada atlanan geçiş hata sayılmaz
+    return transition.updateCallbackDone;
+  }
+  swap();
+  return Promise.resolve();
+}
+
+function swapView(name) {
   state.view = name;
-  $$('.nav-item').forEach((b) => b.classList.toggle('is-active', b.dataset.view === name));
+  $$('.nav-item').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.view === name);
+    if (b.dataset.view === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   $$('.view').forEach((v) => v.classList.toggle('is-active', v.dataset.view === name));
-  if (name === 'vault') loadVault();
-  if (name === 'rules') loadRules();
+  moveNavBar();
+  if (name === 'mask') updateChipsOverflow();
+  if (name === 'vault') { loadVault(); refreshCounts(); } // dışarıdan değişen kasa: rozet de tazelensin
+  if (name === 'rules') { loadRules(); loadTypes(); }
+  document.dispatchEvent(new CustomEvent('viewchange'));
 }
 
 /* ── Canlı tespit önizlemesi ─────────────────────────── */
-/* Kullanıcı "Maskele"ye basmadan neyin yakalanacağını görsün: analiz-only
-   uç noktası çağrılır, kasaya hiçbir şey yazılmaz. */
+/* Kullanıcı yazarken neyin yakalanacağını görsün: analiz-only uç noktası
+   çağrılır, kasaya hiçbir şey yazılmaz. */
 
 let previewTimer = null;
 let previewSeq = 0;
 
 /* Veri tipi renkleri.
  *
- * Sekiz ton; hepsi koyu panel yüzeyine karşı doğrulandı: renk körlüğü
+ * Sekiz ton; hepsi koyu kâğıt yüzeyine karşı doğrulandı: renk körlüğü
  * benzetiminde (protan/deutan) en kötü ikili ΔE 8.2, normal görüşte 15.1,
  * en düşük kontrast 6.3 ve aralarında en az 28° ton farkı var. Böylece
  * herhangi iki tip yan yana geldiğinde birbirinden ayırt edilebiliyor.
@@ -143,22 +269,36 @@ const TYPE_COLORS = {
 // böylece aynı tip her metinde ve her oturumda aynı renkte görünür.
 const FALLBACK_COLORS = ['#92efb6', '#15bbbd', '#e59ff6', '#f4d916', '#f2ac81', '#83b81d', '#fe6c8f'];
 
-function typeColor(entityType) {
-  if (TYPE_COLORS[entityType]) return TYPE_COLORS[entityType];
+function hashOf(text) {
   let hash = 0;
-  for (const ch of entityType) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return FALLBACK_COLORS[hash % FALLBACK_COLORS.length];
+  for (const ch of text) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return hash;
 }
 
+function typeColor(entityType) {
+  return TYPE_COLORS[entityType] || FALLBACK_COLORS[hashOf(entityType || '') % FALLBACK_COLORS.length];
+}
+
+/* Yeni gelen tespitler mürekkeple belirir: önceki önizlemeyle konum+tip üzerinden
+   karşılaştırılır; çok büyük metinde bu ayrım atlanır. */
 function renderMirror(text, spans) {
+  const at = utf16At(text);
+  const diff = spans.length <= DIFF_CAP;
+  const keys = new Set();
   let html = '';
   let cursor = 0;
   for (const s of spans) {
-    html += esc(text.slice(cursor, s.start));
-    html += `<mark style="color:${typeColor(s.entity_type)}">${esc(text.slice(s.start, s.end))}</mark>`;
-    cursor = s.end;
+    const start = at(s.start);
+    const end = at(s.end);
+    const key = `${s.start}:${s.end}:${s.entity_type}`;
+    keys.add(key);
+    const fresh = diff && !state.previewKeys.has(key);
+    html += esc(text.slice(cursor, start));
+    html += `<mark class="${fresh ? 'is-new' : ''}" style="--c:${typeColor(s.entity_type)}">${esc(text.slice(start, end))}</mark>`;
+    cursor = end;
   }
   html += esc(text.slice(cursor));
+  state.previewKeys = diff ? keys : new Set();
   // Sondaki yeni satır tarayıcıda yutulur; ayna hizasını korumak için bir boşluk ekle.
   $('#maskMirror').innerHTML = html + '\n';
 }
@@ -172,39 +312,174 @@ function syncMirrorScroll() {
   mirror.scrollLeft = input.scrollLeft;
 }
 
+/* İki alanı satır satır birlikte kaydırır. Maskeleme satırları korur ama genişlik değiştirir
+   (bir token değerden kısa ya da uzun olabilir), bu yüzden bir satır iki yanda farklı sayıda
+   görsel satıra sarılır. Oran ya da piksel işe yaramaz; bunun yerine üstteki mantıksal satır ve
+   o satırın ne kadarının geçildiği iki yanda da ölçülür, karşı taraf aynı satırın aynı yerine getirilir. */
+function linePane(scroller, { measure, ref = measure, before, watch, text }) {
+  const pane = { scroller, dirty: true, nodes: [], starts: [0], key: null };
+  const lineH = () => parseFloat(getComputedStyle(scroller).lineHeight) || 20;
+
+  // Satır başlarının metindeki konumu ve metin düğümleri yalnızca içerik değişince yeniden çıkarılır.
+  const index = () => {
+    pane.el = measure();
+    pane.nodes = [];
+    let at = 0;
+    let all = '';
+    if (text) pane.el.textContent = text();
+    const walk = document.createTreeWalker(pane.el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) { pane.nodes.push({ n, at }); at += n.data.length; all += n.data; }
+    pane.starts = [0];
+    for (let k = all.indexOf('\n'); k >= 0; k = all.indexOf('\n', k + 1)) pane.starts.push(k + 1);
+    pane.dirty = false;
+  };
+  if (watch) new MutationObserver(() => { pane.dirty = true; }).observe(watch, { childList: true, subtree: true, characterData: true });
+
+  const nodeAt = (offset) => {
+    const list = pane.nodes;
+    if (!list.length) return null;
+    let lo = 0;
+    let hi = list.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (list[mid].at <= offset) lo = mid; else hi = mid - 1; }
+    return { n: list[lo].n, o: Math.min(offset - list[lo].at, list[lo].n.data.length) };
+  };
+
+  // Satırın içerik içindeki dikey konumu (kaydırmadan bağımsız). İlk görsel satırın üstü.
+  const rawY = (i) => {
+    const p = nodeAt(pane.starts[i]);
+    if (!p) return null;
+    const r = document.createRange();
+    r.setStart(p.n, p.o);
+    r.setEnd(p.n, Math.min(p.o + 1, p.n.data.length));
+    const rect = r.getClientRects()[0];
+    if (!rect || (!rect.height && !rect.top)) return null;
+    return rect.top - pane.refEl.getBoundingClientRect().top + pane.refEl.scrollTop;
+  };
+  pane.y = (i) => {
+    let j = i;
+    let y = rawY(j);
+    while (y === null && j > 0) y = rawY(--j); // boş son satır gibi ölçülemeyenler öncekinden türetilir
+    return (y ?? 0) + (i - j) * lineH();
+  };
+  pane.end = () => pane.refEl.scrollHeight;
+  pane.prepare = () => {
+    before?.();
+    // Ölçü kopyası kullanan pane'de içerik ya da genişlik değişince yeniden dizilir.
+    const key = text ? `${scroller.clientWidth}|${text()}` : scroller.clientWidth;
+    if (pane.dirty || !pane.el || key !== pane.key) { index(); pane.key = key; }
+    pane.refEl = ref();
+  };
+  return pane;
+}
+
+function syncLines(from, to) {
+  from.prepare();
+  to.prepare();
+  const top = from.scroller.scrollTop;
+  const maxFrom = from.scroller.scrollHeight - from.scroller.clientHeight;
+  const maxTo = to.scroller.scrollHeight - to.scroller.clientHeight;
+  if (maxFrom <= 0 || maxTo <= 0) return null;
+
+  let target;
+  if (top >= maxFrom - 1) target = maxTo; // sonuna inen, karşıyı da sonuna indirir
+  else if (top <= from.y(0)) target = top; // ilk satırın üstündeki boşluk iki yanda aynıdır
+  else {
+    const nFrom = from.starts.length;
+    const nTo = to.starts.length;
+    let lo = 0;
+    let hi = nFrom - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (from.y(mid) <= top + 1) lo = mid; else hi = mid - 1; }
+    const y0 = from.y(lo);
+    const y1 = lo + 1 < nFrom ? from.y(lo + 1) : from.end();
+    const done = y1 > y0 ? Math.min(1, (top - y0) / (y1 - y0)) : 0; // satırın ne kadarı geçildi
+    // Satır sayıları aynıysa satır numarası eşleşir; ayrışmışsa (satıra yayılan bir eşleşme) oranla yaklaşılır.
+    const j = nFrom === nTo ? lo : Math.round((lo * (nTo - 1)) / Math.max(1, nFrom - 1));
+    const t0 = to.y(j);
+    const t1 = j + 1 < nTo ? to.y(j + 1) : to.end();
+    target = t0 + done * (t1 - t0);
+  }
+  return Math.max(0, Math.min(maxTo, Math.round(target)));
+}
+
+function linkScroll(a, b) {
+  const follow = (from, to) => {
+    from.scroller.addEventListener('scroll', () => {
+      if (from.scroller._echo) { from.scroller._echo = false; return; }
+      const target = syncLines(from, to);
+      const el = to.scroller;
+      if (target === null || Math.abs(el.scrollTop - target) < 1) return;
+      const was = el.scrollTop;
+      el._echo = true; // kendi ürettiğimiz kaydırma olayı geri dönmesin
+      el.scrollTop = target;
+      if (el.scrollTop === was) el._echo = false;
+    }, { passive: true });
+  };
+  follow(a, b);
+  follow(b, a);
+}
+
+/* Maskele: girdinin metni aynada (#maskMirror) çizilir, çıktı kendi kutusunda. */
+const maskOut = $('#maskOutput');
+linkScroll(
+  linePane($('#maskInput'), { measure: () => $('#maskMirror'), before: syncMirrorScroll, watch: $('#maskMirror') }),
+  linePane(maskOut, { measure: () => maskOut.querySelector('.out-text') || maskOut, ref: () => maskOut, watch: maskOut }),
+);
+
+/* Geri dönüştür: girdi düz bir textarea; ölçmek için aynı biçimde dizilen görünmez bir kopya kullanılır. */
+const ghost = document.createElement('div');
+ghost.setAttribute('aria-hidden', 'true');
+document.body.append(ghost);
+const restoreIn = $('#restoreInput');
+const restoreOut = $('#restoreOutput');
+linkScroll(
+  linePane(restoreIn, {
+    measure: () => ghost,
+    before: () => {
+      const cs = getComputedStyle(restoreIn);
+      ghost.style.cssText = `position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;overflow:hidden;box-sizing:border-box;`
+        + `white-space:pre-wrap;word-break:break-word;width:${restoreIn.clientWidth}px;padding:${cs.padding};font:${cs.font};letter-spacing:${cs.letterSpacing};tab-size:${cs.tabSize}`;
+    },
+    text: () => restoreIn.value,
+  }),
+  linePane(restoreOut, { measure: () => restoreOut, watch: restoreOut }),
+);
+
+function setLive(cls, text) {
+  $('#livePreview').className = cls;
+  $('#liveText').textContent = text;
+}
+
 async function runPreview() {
   const text = $('#maskInput').value;
-  const live = $('#livePreview');
+  const large = text.length > LARGE_TEXT;
+  $('#maskEditor').classList.toggle('is-plain', large);
 
-  if (!text.trim()) {
-    renderMirror('', []);
+  if (!text.trim() || large) {
+    $('#maskMirror').textContent = '';
     $('#previewChips').innerHTML = '';
-    live.className = 'live';
-    $('#liveText').textContent = '—';
+    state.previewKeys = new Set();
+    updateChipsOverflow();
+    setLive('live', large ? t('mask.largeText') : '—');
     return;
   }
 
   const seq = ++previewSeq;
-  live.classList.add('is-busy');
+  $('#livePreview').classList.add('is-busy');
 
   // Metinde artık bulunmayan elle işaretlemeler birikmesin.
   for (const value of [...state.manual]) if (!text.includes(value)) state.manual.delete(value);
   for (const value of [...state.exclude]) if (!text.includes(value)) state.exclude.delete(value);
 
   try {
-    const { spans } = await api('/api/preview', {
-      method: 'POST',
-      body: JSON.stringify(maskPayload(text)),
-    });
+    const { spans } = await post('/api/preview', maskPayload(text));
     if (seq !== previewSeq) return; // daha yeni bir istek var, bu sonucu at
 
     renderMirror(text, spans);
     renderPreviewChips(spans);
-
-    live.className = spans.length ? 'live is-hot' : 'live';
-    $('#liveText').textContent = spans.length ? t('mask.liveFields', { n: spans.length }) : t('mask.liveClean');
+    setLive(spans.length ? 'live is-hot' : 'live',
+      spans.length ? t('mask.liveFields', { n: spans.length }) : t('mask.liveClean'));
   } catch {
-    if (seq === previewSeq) { live.className = 'live'; $('#liveText').textContent = '—'; }
+    if (seq === previewSeq) setLive('live', '—');
   }
 }
 
@@ -230,7 +505,7 @@ function renderPreviewChips(spans) {
     return `<button class="chip ${manual ? 'is-manual' : ''}" data-chip="${esc(value)}"
       style="--chip: ${color}"
       title="${esc(manual ? t('mask.chipRemove') : t('mask.chipSkip'))}"
-    ><i class="dot"></i>${esc(info.type)} <em>${esc(short(value))}</em>${info.count > 1 ? `<b>${info.count}</b>` : ''}</button>`;
+    ><i class="dot"></i><span class="type">${esc(info.type)}</span><em>${esc(short(value))}</em>${info.count > 1 ? `<b>${info.count}</b>` : ''}</button>`;
   });
 
   const excluded = [...state.exclude].map((value) =>
@@ -238,6 +513,20 @@ function renderPreviewChips(spans) {
     ><em>${esc(short(value))}</em></button>`);
 
   $('#previewChips').innerHTML = [...detected, ...excluded].join('');
+  updateChipsOverflow();
+}
+
+/* Uzun metinde yüzlerce etiket çıkabilir; iki satırdan fazlası katlanır, "+N" açar. */
+function updateChipsOverflow() {
+  const foot = $('#maskFoot');
+  const chips = $('#previewChips');
+  const more = $('#chipsMore');
+  if (!chips.offsetParent) return; // görünüm gizliyken ölçüm sıfır çıkar; görünür olunca yeniden hesaplanır
+  const open = foot.classList.contains('is-open');
+  const top = chips.offsetTop;
+  const hiddenCount = open ? 0 : [...chips.children].filter((c) => c.offsetTop - top >= 60).length;
+  more.hidden = !open && hiddenCount === 0;
+  more.textContent = open ? t('mask.chipsLess') : t('mask.chipsMore', { n: hiddenCount });
 }
 
 function schedulePreview() {
@@ -245,48 +534,100 @@ function schedulePreview() {
   previewTimer = setTimeout(runPreview, 350);
 }
 
-/* ── Maskele ─────────────────────────────────────────── */
+/* ── Token gösterimi ─────────────────────────────────── */
 
-// Token'daki tip etiketi (msk-ip-1023845 -> ip) girdideki renkle eşleşsin diye
-// kasadaki kayıttan gerçek tip adı bulunur.
-function highlightTokens(text) {
-  return esc(text).replace(TOKEN_RE, (token) => {
-    const row = state.vault.find((r) => r.token === token);
-    const color = row ? typeColor(row.entity_type) : 'var(--mint)';
-    return `<span class="tok" style="color:${color};border-color:${color}44;background:${color}1a">${token}</span>`;
-  });
+function tokenType(token) {
+  const slug = SLUG_RE.exec(token)?.[1];
+  return state.tokenTypes[token] || (slug && state.slugTypes[slug]) || '';
 }
 
+// Aynı gövdeyi paylaşan token'lar aynı alt çizgi rengini alır: okuyan kişi
+// orijinali görmeden "aynı kök" ilişkisini fark etsin.
+const stemColor = (stem) => `hsl(${hashOf(stem) % 360} 72% 66%)`;
+
+function tokenHTML(token, index = 0) {
+  const type = tokenType(token);
+  const style = (type ? `--c:${typeColor(type)};` : '') + `--i:${Math.min(index, 24)}`;
+  const family = FAMILY_RE.exec(token);
+  if (!family) return `<span class="tok" style="${style}">${token}</span>`;
+  const [, stem, member] = family;
+  return `<span class="tok tok-fam" data-stem="${stem}" style="${style};--stem:${stemColor(stem)}"`
+    + ` title="${esc(t('token.family', { stem }))}">${stem}<b class="tok-member">-${member}</b></span>`;
+}
+
+/** Metni kaçışlar ve içindeki token'ları tek geçişte renkli rozetlere çevirir. */
+function highlightTokens(text) {
+  let i = 0;
+  return esc(text).replace(TOKEN_RE, (token) => tokenHTML(token, i++));
+}
+
+/* Bir aile token'ının üzerine gelince aynı gövdeli tüm token'lar belirginleşir,
+   diğerleri hafifçe geri çekilir. */
+function bindFamilyHover(container) {
+  const mark = (e, on) => {
+    const tok = e.target.closest?.('.tok-fam');
+    if (!tok) return;
+    container.classList.toggle('has-kin', on);
+    $$(`.tok-fam[data-stem="${tok.dataset.stem}"]`, container).forEach((el) => el.classList.toggle('is-kin', on));
+  };
+  container.addEventListener('mouseover', (e) => mark(e, true));
+  container.addEventListener('mouseout', (e) => mark(e, false));
+}
+
+/* ── Maskele ─────────────────────────────────────────── */
+
 let maskSeq = 0;
+
+/* Maskeleme tamamlanınca çıktı panelini bir gül kıl çizgisi süpürür; token'lar
+   ardında hafif bir küçülmeyle yerine oturur. */
+function renderMaskOutput({ sweep = false } = {}) {
+  const out = $('#maskOutput');
+  const last = state.lastMask;
+  if (!last) { out.innerHTML = ''; out.classList.remove('is-sweep'); $('#maskStats').innerHTML = ''; return; }
+  out.innerHTML = `<div class="out-text">${highlightTokens(last.masked)}</div>`
+    + (last.legend ? `<div class="out-legend">${highlightTokens(last.legend)}</div>` : '');
+  const entries = Object.entries(last.stats || {});
+  $('#maskStats').innerHTML = entries.length
+    ? entries.map(([type, n]) =>
+        `<span class="chip" style="--chip: ${typeColor(type)}"><i class="dot"></i><span class="type">${esc(type)}</span><b>${n}</b></span>`).join('')
+    : `<span class="faint">${esc(t('mask.noDetection'))}</span>`;
+  out.classList.remove('is-sweep');
+  if (sweep) {
+    void out.offsetWidth;
+    out.classList.add('is-sweep');
+    const stop = (e) => { if (e.target === out) { out.classList.remove('is-sweep'); out.removeEventListener('animationend', stop); } };
+    out.addEventListener('animationend', stop);
+  }
+}
+
+/** Kopyalanan metin, ekrandakiyle aynı: maskeli metin + varsa benzerlik notu. */
+const maskCopyText = () => {
+  const last = state.lastMask;
+  if (!last) return '';
+  return last.legend ? `${last.masked.replace(/\n*$/, '')}\n\n${last.legend}` : last.masked;
+};
 
 /** @param {{silent?: boolean}} options  silent: kendiliğinden çalışan turlarda bildirim gösterme */
 async function runMask({ silent = false } = {}) {
   const text = $('#maskInput').value;
   if (!text.trim()) {
-    $('#maskOutput').innerHTML = '';
-    $('#maskStats').innerHTML = '';
+    state.lastMask = null;
+    renderMaskOutput();
     return;
   }
 
   const seq = ++maskSeq;
   try {
-    const { masked, stats } = await api('/api/mask', {
-      method: 'POST',
-      body: JSON.stringify(maskPayload(text)),
-    });
+    const res = await post('/api/mask', { ...maskPayload(text), relations: $('#relToggle').checked });
     if (seq !== maskSeq) return; // daha yeni bir istek var, bu sonucu at
 
-    // Çıktıdaki token'ları tipine göre renklendirebilmek için kasa önce tazelenir.
-    await refreshCounts();
-    $('#maskOutput').innerHTML = highlightTokens(masked);
+    state.tokenTypes = res.tokens || {};
+    const changed = res.masked !== state.lastMask?.masked;
+    state.lastMask = { masked: res.masked, legend: res.legend || '', stats: res.stats || {} };
+    renderMaskOutput({ sweep: changed });
+    refreshCounts();
 
-    const entries = Object.entries(stats);
-    $('#maskStats').innerHTML = entries.length
-      ? entries.map(([type, n]) =>
-          `<span class="chip" style="--chip: ${typeColor(type)}"><i class="dot"></i>${esc(type)}<b>${n}</b></span>`).join('')
-      : `<span style="color:var(--fg-faint)">${esc(t('mask.noDetection'))}</span>`;
-
-    const total = entries.reduce((sum, [, n]) => sum + n, 0);
+    const total = Object.values(res.stats || {}).reduce((sum, n) => sum + n, 0);
     if (total && !silent) toast(t('toast.masked', { n: total }));
   } catch (err) {
     if (!silent) toast(err.message, 'bad');
@@ -297,44 +638,44 @@ async function runMask({ silent = false } = {}) {
 
 let restoreSeq = 0;
 
+/** Sunucunun verdiği aralıklarla tek geçişte vurgular; aralık dışında kalan
+ *  token'lar kasada bulunamamıştır ve içi boş, kesikli bir rozetle gösterilir. */
+function restoredHTML(text, ranges) {
+  const at = utf16At(text);
+  const missing = (chunk) => esc(chunk).replace(TOKEN_RE, (token) => `<span class="tok is-missing">${token}</span>`);
+  let html = '';
+  let cursor = 0;
+  for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+    const start = at(range.start);
+    const end = at(range.end);
+    if (start < cursor) continue;
+    html += missing(text.slice(cursor, start)) + `<span class="tok-restored">${esc(text.slice(start, end))}</span>`;
+    cursor = end;
+  }
+  return html + missing(text.slice(cursor));
+}
+
 async function runRestore({ silent = false } = {}) {
   const text = $('#restoreInput').value;
   if (!text.trim()) {
     $('#restoreOutput').innerHTML = '';
-    $('#restoreMeta').textContent = '';
+    $('#restoreMeta').innerHTML = '';
     return;
   }
 
   const seq = ++restoreSeq;
   try {
-    const { text: restored } = await api('/api/unmask', {
-      method: 'POST',
-      body: JSON.stringify({ text }),
-    });
+    const { text: restored, restored: ranges = [], unresolved = 0 } = await post('/api/unmask', { text });
     if (seq !== restoreSeq) return;
 
-    // Girdideki token'ların karşılık geldiği orijinal değerleri çıktıda vurgula.
-    if (!state.vault.length) state.vault = (await api('/api/lookup')).rows;
-    const tokens = [...new Set(text.match(TOKEN_RE) || [])];
-    const originals = tokens
-      .map((tok) => state.vault.find((r) => r.token === tok)?.original_value)
-      .filter(Boolean);
-
-    let html = esc(restored);
-    for (const value of [...originals].sort((a, b) => b.length - a.length)) {
-      const needle = esc(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      html = html.replace(new RegExp(needle, 'g'), `<span class="tok-restored">${esc(value)}</span>`);
-    }
-    $('#restoreOutput').innerHTML = html;
-
-    const unresolved = tokens.length - originals.length;
-    $('#restoreMeta').textContent = unresolved
-      ? t('restore.resolvedPartial', { n: originals.length, m: unresolved })
-      : t('restore.resolved', { n: originals.length });
+    $('#restoreOutput').innerHTML = restoredHTML(restored, ranges);
+    const resolved = ranges.length;
+    $('#restoreMeta').innerHTML = `<span class="chip is-ok"><i class="dot"></i>${esc(t('restore.chipResolved', { n: resolved }))}</span>`
+      + (unresolved ? `<span class="chip is-warn"><i class="dot"></i>${esc(t('restore.chipMissing', { n: unresolved }))}</span>` : '');
 
     if (!silent) {
       if (unresolved) toast(t('toast.tokensMissing', { n: unresolved }), 'bad');
-      else if (originals.length) toast(t('toast.tokensResolved', { n: originals.length }));
+      else if (resolved) toast(t('toast.tokensResolved', { n: resolved }));
     }
   } catch (err) {
     if (!silent) toast(err.message, 'bad');
@@ -342,138 +683,108 @@ async function runRestore({ silent = false } = {}) {
 }
 
 /* ── Kasa ────────────────────────────────────────────── */
+/* Arama, filtre ve sayfalama sunucuda: kasa milyonlarca satıra çıkabilir. */
 
-async function loadVault() {
-  state.vault = (await api('/api/lookup')).rows;
-  renderVault();
-  refreshCounts();
+const VAULT_PAGE = 200;
+let vaultSeq = 0;
+
+function vaultParams(offset) {
+  const q = state.vaultQuery;
+  const params = new URLSearchParams({ limit: VAULT_PAGE, offset });
+  if (q.q) params.set('q', q.q);
+  if (q.family) params.set('family', q.family);
+  q.types.forEach((type) => params.append('type', type));
+  return params;
+}
+
+async function loadVault({ append = false } = {}) {
+  const seq = ++vaultSeq;
+  try {
+    const data = await api(`/api/lookup?${vaultParams(append ? state.vault.rows.length : 0)}`);
+    if (seq !== vaultSeq) return;
+    state.vault = {
+      rows: append ? [...state.vault.rows, ...data.rows] : data.rows,
+      total: data.total ?? data.rows.length,
+      types: data.types || {},
+    };
+    renderVault();
+  } catch (err) {
+    if (seq === vaultSeq) toast(err.message, 'bad');
+  }
+}
+
+const familyOf = (row) => row.family || FAMILY_RE.exec(row.token)?.[1] || '';
+
+function renderVaultFilters() {
+  const q = state.vaultQuery;
+  const counts = { ...state.vault.types };
+  q.types.forEach((type) => { counts[type] ??= 0; });
+  const chips = Object.keys(counts).sort().map((type) => {
+    const on = q.types.has(type);
+    return `<button class="filter ${on ? 'is-on' : ''}" data-type="${esc(type)}" aria-pressed="${on}">${esc(type)} <b>${counts[type]}</b></button>`;
+  });
+  if (q.family) {
+    chips.unshift(`<button class="filter is-on" data-family-clear title="${esc(t('vault.familyClear'))}">`
+      + `${esc(t('vault.colFamily'))}: ${esc(q.family)} ${icon('i-close')}</button>`);
+  }
+  $('#vaultFilters').innerHTML = chips.join('');
 }
 
 function renderVault() {
-  const types = [...new Set(state.vault.map((r) => r.entity_type))].sort();
-  $('#vaultFilters').innerHTML = types
-    .map((ty) => `<button class="filter ${state.filters.has(ty) ? 'is-on' : ''}" data-type="${esc(ty)}">${esc(ty)}</button>`)
-    .join('');
+  const { rows, total } = state.vault;
+  const q = state.vaultQuery;
+  const filtered = Boolean(q.q || q.family || q.types.size);
+  renderVaultFilters();
 
-  const needle = state.search.toLowerCase();
-  const rows = state.vault.filter((r) => {
-    const matchesType = !state.filters.size || state.filters.has(r.entity_type);
-    const matchesText = !needle
-      || r.token.toLowerCase().includes(needle)
-      || r.original_value.toLowerCase().includes(needle);
-    return matchesType && matchesText;
-  });
-
-  $('#vaultBody').innerHTML = rows.map((r) => `
+  $('#vaultBody').innerHTML = rows.map((r) => {
+    const family = familyOf(r);
+    return `
     <tr>
-      <td class="cell-token">${esc(r.token)}</td>
-      <td><span class="tag">${esc(r.entity_type)}</span></td>
+      <td class="cell-token">${tokenHTML(r.token)}</td>
+      <td><span class="tag"><i class="dot" style="--c:${typeColor(r.entity_type)}"></i>${esc(r.entity_type)}</span></td>
+      <td>${family ? `<button class="fam" data-family="${esc(family)}" title="${esc(t('vault.familyFilter'))}">${esc(family)}</button>` : '<span class="faint">—</span>'}</td>
       <td class="cell-value">${esc(r.original_value)}</td>
-      <td class="cell-time">${esc(r.created_at.replace('T', ' ').slice(0, 19))}</td>
+      <td class="cell-time">${esc((r.created_at || '').replace('T', ' ').slice(0, 19))}</td>
       <td>
         <div class="row-actions">
-          <button class="icon-btn" data-copy="${esc(r.token)}" title="${esc(t('vault.copyToken'))}">${icon('i-copy')}</button>
-          <button class="icon-btn" data-drop="${esc(r.token)}" title="${esc(t('vault.deleteEntry'))}">${icon('i-trash')}</button>
+          <button class="icon-btn" data-copy="${esc(r.token)}" title="${esc(t('vault.copyToken'))}" aria-label="${esc(t('vault.copyToken'))}">${icon('i-copy')}</button>
+          <button class="icon-btn" data-drop="${esc(r.token)}" title="${esc(t('vault.deleteEntry'))}" aria-label="${esc(t('vault.deleteEntry'))}">${icon('i-trash')}</button>
         </div>
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 
-  $('#vaultEmpty').hidden = state.vault.length > 0;
-  $('#vaultFoot').textContent = state.vault.length
-    ? t('vault.showing', { shown: rows.length, total: state.vault.length })
+  $('#vaultEmpty').hidden = rows.length > 0;
+  $('#vaultEmptyTitle').textContent = t(filtered ? 'vault.noMatch' : 'vault.empty');
+  $('#vaultEmptyHint').textContent = t(filtered ? 'vault.noMatchHint' : 'vault.emptyHint');
+  $('#vaultFoot').innerHTML = total
+    ? `<span>${esc(t('vault.showing', { shown: rows.length, total }))}</span>`
+      + (rows.length < total ? `<button class="btn-mini" id="vaultMore">${esc(t('common.more'))}</button>` : '')
     : '';
 }
 
-/* ── Kurallar ────────────────────────────────────────── */
+const scheduleVault = debounce(() => loadVault(), 200);
 
-async function loadRules() {
-  state.rules = (await api('/api/rules')).rules;
-  renderRules();
-  refreshCounts();
-}
-
-function renderRules() {
-  $('#rulesCount').textContent = state.rules.length;
-
-  $('#rulesList').innerHTML = state.rules.length
-    ? state.rules.map((r) => `
-      <div class="rule">
-        <div class="rule-top">
-          <span class="rule-name">${esc(r.entity_type)}</span>
-          <button class="icon-btn" data-del="${esc(r.entity_type)}" title="${esc(t('rules.delete'))}">${icon('i-trash')}</button>
-        </div>
-        <pre class="regex">${esc(r.patterns[0].regex)}</pre>
-        <p class="rule-desc">${esc(r.description || t('rules.derived'))}</p>
-      </div>`).join('')
-    : `<div class="empty">${icon('i-rules')}<p>${esc(t('rules.none'))}</p><span>${esc(t('rules.noneHint'))}</span></div>`;
-}
-
-async function inferRule() {
-  const examples = $('#ruleExamples').value.split('\n').map((s) => s.trim()).filter(Boolean);
-  if (!examples.length) { toast(t('toast.needExample'), 'bad'); return; }
-
-  try {
-    const { regex } = await api('/api/rules/infer', {
-      method: 'POST',
-      body: JSON.stringify({ examples }),
-    });
-    state.inferred = regex;
-
-    $('#inferRegex').textContent = regex;
-    $('#inferResult').hidden = false;
-
-    // Türetilen kuralı örneklere karşı doğrula — kullanıcı ne kaydettiğini görsün.
-    let tester = null;
-    try { tester = new RegExp(regex); } catch { /* JS'de derlenemezse doğrulamayı atla */ }
-
-    $('#inferMatches').innerHTML = examples.map((ex) => {
-      const ok = tester ? tester.test(ex) : true;
-      return `<div class="match ${ok ? 'ok' : 'bad'}">${icon(ok ? 'i-check' : 'i-close')}<span>${esc(ex)}</span></div>`;
-    }).join('');
-  } catch (err) {
-    toast(err.message, 'bad');
-  }
-}
-
-async function saveRule() {
-  const name = $('#ruleName').value.trim();
-  if (!name) { toast(t('toast.needName'), 'bad'); return; }
-  if (!state.inferred) return;
-
-  try {
-    await api('/api/rules', {
-      method: 'POST',
-      body: JSON.stringify({ entity_type: name, regex: state.inferred }),
-    });
-    toast(t('toast.ruleSaved'));
-    $('#ruleName').value = '';
-    $('#ruleExamples').value = '';
-    $('#inferResult').hidden = true;
-    state.inferred = null;
-    loadRules();
-  } catch (err) {
-    toast(err.message, 'bad');
-  }
-}
+/* ── Kural dosyası içe aktarma ───────────────────────── */
 
 async function importRules(file) {
   try {
-    const definitions = JSON.parse(await file.text());
-    if (!Array.isArray(definitions)) throw new Error(t('toast.badRuleFile'));
+    const parsed = JSON.parse(await file.text());
+    // İki biçim kabul edilir: düz kural listesi ya da {rules, types} (sürüm 2).
+    const rules = Array.isArray(parsed) ? parsed : parsed?.rules;
+    if (!Array.isArray(rules)) throw new Error(t('toast.badRuleFile'));
 
     const mode = state.rules.length
       ? (await confirmDialog(
           t('dialog.importMode'),
-          t('dialog.importModeBody', { n: definitions.length, existing: state.rules.length }),
+          t('dialog.importModeBody', { n: rules.length, existing: state.rules.length }),
           t('dialog.importOverwrite')) ? 'replace' : 'merge')
       : 'merge';
 
-    const { count } = await api('/api/rules/import', {
-      method: 'POST',
-      body: JSON.stringify({ definitions, mode }),
-    });
+    const { count } = await post('/api/rules/import', { definitions: parsed, mode });
     toast(t('toast.rulesImported', { n: count }));
     loadRules();
+    loadTypes();
   } catch (err) {
     toast(err.message, 'bad');
   }
@@ -481,23 +792,32 @@ async function importRules(file) {
 
 /* ── Sayaçlar ────────────────────────────────────────── */
 
+function setCount(sel, value) {
+  const el = $(sel);
+  const text = String(value);
+  el.classList.toggle('is-zero', !Number(value));
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.classList.remove('is-bump');
+  void el.offsetWidth;
+  el.classList.add('is-bump');
+}
+
 async function refreshCounts() {
-  const [vault, rules] = await Promise.all([api('/api/lookup'), api('/api/rules')]);
-  state.vault = vault.rows;
-  state.rules = rules.rules;
-  $('#navVaultCount').textContent = state.vault.length;
-  $('#navRulesCount').textContent = state.rules.length;
+  try {
+    state.stats = await api('/api/stats');
+    setCount('#navVaultCount', state.stats.vault);
+    setCount('#navRulesCount', state.stats.rules);
+  } catch { /* sayaçlar yalnızca bilgi amaçlı */ }
 }
 
 /* ── Olay bağlama ────────────────────────────────────── */
 
 $$('.nav-item').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+addEventListener('resize', moveNavBar);
 
-$('#inferBtn').addEventListener('click', inferRule);
-$('#saveRuleBtn').addEventListener('click', saveRule);
-
-$('#copyMasked').addEventListener('click', (e) => copyFrom($('#maskOutput'), e.currentTarget));
-$('#copyRestored').addEventListener('click', (e) => copyFrom($('#restoreOutput'), e.currentTarget));
+$('#copyMasked').addEventListener('click', (e) => copyText(maskCopyText(), e.currentTarget));
+$('#copyRestored').addEventListener('click', (e) => copyText($('#restoreOutput').textContent, e.currentTarget));
 
 $$('[data-clear]').forEach((b) => b.addEventListener('click', () => {
   const input = $(`#${b.dataset.clear}`);
@@ -505,6 +825,11 @@ $$('[data-clear]').forEach((b) => b.addEventListener('click', () => {
   input.dispatchEvent(new Event('input'));
   input.focus();
 }));
+
+$('#chipsMore').addEventListener('click', () => {
+  $('#maskFoot').classList.toggle('is-open');
+  updateChipsOverflow();
+});
 
 /* Maskeleme kendiliğinden çalışır.
  *
@@ -540,6 +865,11 @@ $('#maskInput').addEventListener('paste', () => {
 
 $('#nerToggle').addEventListener('change', () => { runPreview(); runMask({ silent: true }); });
 
+$('#relToggle').addEventListener('change', (e) => {
+  prefs.set('relations', e.target.checked ? '1' : '0');
+  runMask({ silent: true });
+});
+
 /* Geri dönüştürme salt okumadır, kasaya hiçbir şey yazmaz; anında çalışabilir. */
 const RESTORE_SETTLE_MS = 300;
 let restoreTimer = null;
@@ -556,12 +886,14 @@ $('#restoreInput').addEventListener('paste', () => {
   }, 0);
 });
 
-/* Ayna katmanı textarea ile birlikte kaysın. */
-$('#maskInput').addEventListener('scroll', (e) => {
-  $('#maskMirror').scrollTop = e.target.scrollTop;
-});
-
 $('#vaultBody').addEventListener('click', async (e) => {
+  const familyBtn = e.target.closest('[data-family]');
+  if (familyBtn) {
+    state.vaultQuery.family = familyBtn.dataset.family;
+    loadVault();
+    return;
+  }
+
   const copyBtn = e.target.closest('[data-copy]');
   if (copyBtn) {
     await navigator.clipboard.writeText(copyBtn.dataset.copy);
@@ -577,9 +909,14 @@ $('#vaultBody').addEventListener('click', async (e) => {
     t('dialog.deleteEntryBody', { token }),
     t('rules.delete'));
   if (!ok) return;
-  await api(`/api/lookup/entry/${encodeURIComponent(token)}`, { method: 'DELETE' });
-  toast(t('toast.entryDeleted'));
-  loadVault();
+  try {
+    await api(`/api/lookup/entry/${encodeURIComponent(token)}`, { method: 'DELETE' });
+    toast(t('toast.entryDeleted'));
+    loadVault();
+    refreshCounts();
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
 });
 
 $('#restoreInput').addEventListener('input', (e) => {
@@ -588,40 +925,46 @@ $('#restoreInput').addEventListener('input', (e) => {
 });
 
 $('#vaultSearch').addEventListener('input', (e) => {
-  state.search = e.target.value;
-  renderVault();
+  state.vaultQuery.q = e.target.value.trim();
+  scheduleVault();
 });
 
 $('#vaultFilters').addEventListener('click', (e) => {
-  const btn = e.target.closest('.filter');
+  const q = state.vaultQuery;
+  if (e.target.closest('[data-family-clear]')) {
+    q.family = '';
+    loadVault();
+    return;
+  }
+  const btn = e.target.closest('[data-type]');
   if (!btn) return;
   const type = btn.dataset.type;
-  state.filters.has(type) ? state.filters.delete(type) : state.filters.add(type);
-  renderVault();
-});
-
-$('#clearVault').addEventListener('click', async () => {
-  if (!state.vault.length) { toast(t('toast.vaultEmpty'), 'bad'); return; }
-  const ok = await confirmDialog(
-    t('dialog.clearVault'),
-    t('dialog.clearVaultBody', { n: state.vault.length }),
-    t('dialog.clearVaultConfirm'));
-  if (!ok) return;
-  await api('/api/lookup', { method: 'DELETE' });
-  state.filters.clear();
-  toast(t('toast.vaultCleared'));
+  q.types.has(type) ? q.types.delete(type) : q.types.add(type);
   loadVault();
 });
 
-$('#rulesList').addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-del]');
-  if (!btn) return;
-  const type = btn.dataset.del;
-  const ok = await confirmDialog(t('dialog.deleteRule'), t('dialog.deleteRuleBody', { type }), t('rules.delete'));
+$('#vaultFoot').addEventListener('click', (e) => {
+  if (e.target.closest('#vaultMore')) loadVault({ append: true });
+});
+
+$('#clearVault').addEventListener('click', async () => {
+  await refreshCounts();
+  if (!state.stats.vault) { toast(t('toast.vaultEmpty'), 'bad'); return; }
+  const ok = await confirmDialog(
+    t('dialog.clearVault'),
+    t('dialog.clearVaultBody', { n: state.stats.vault }),
+    t('dialog.clearVaultConfirm'));
   if (!ok) return;
-  await api(`/api/rules/${encodeURIComponent(type)}`, { method: 'DELETE' });
-  toast(t('toast.ruleDeleted'));
-  loadRules();
+  try {
+    await api('/api/lookup', { method: 'DELETE' });
+    state.vaultQuery = { q: '', types: new Set(), family: '' };
+    $('#vaultSearch').value = '';
+    toast(t('toast.vaultCleared'));
+    loadVault();
+    refreshCounts();
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
 });
 
 $('#importBtn').addEventListener('click', () => $('#importFile').click());
@@ -653,15 +996,18 @@ document.addEventListener('drop', (e) => {
 /* Klavye kısayolları */
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if (state.view === 'rules') return; // sihirbaz kendi "İleri"sini bağlar
     e.preventDefault();
     if (state.view === 'mask') runMask();
     if (state.view === 'restore') runRestore();
+    if (state.view === 'compare') runCompare();
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    showView('vault');
-    $('#vaultSearch').focus();
-    $('#vaultSearch').select();
+    showView('vault').then(() => {
+      $('#vaultSearch').focus();
+      $('#vaultSearch').select();
+    });
   }
 });
 
@@ -684,11 +1030,11 @@ $('#previewChips').addEventListener('click', (e) => {
   runMask({ silent: true });
 });
 
-/* Metinde bir şey seçiliyken düğme etkinleşir; tıklanınca o değer elle eklenir. */
+/* Metinde bir şey seçiliyken düğme belirir; tıklanınca o değer elle eklenir. */
 function refreshSelectionButton() {
   const input = $('#maskInput');
   const selected = input.value.slice(input.selectionStart, input.selectionEnd).trim();
-  $('#addSelection').disabled = selected.length < 2;
+  $('#addSelection').hidden = selected.length < 2;
 }
 
 ['select', 'keyup', 'mouseup', 'input', 'focus'].forEach((event) =>
@@ -710,11 +1056,13 @@ $('#addSelection').addEventListener('click', () => {
   runMask({ silent: true });
 });
 
+bindFamilyHover($('#maskOutput'));
+
 /* ── Dil ─────────────────────────────────────────────── */
 
 function renderLangSwitcher() {
   $('#langs').innerHTML = availableLanguages()
-    .map((l) => `<button class="lang ${l.code === getLang() ? 'is-on' : ''}" data-lang="${l.code}">${esc(l.label)}</button>`)
+    .map((l) => `<button class="lang ${l.code === getLang() ? 'is-on' : ''}" data-lang="${l.code}" aria-pressed="${l.code === getLang()}">${esc(l.label)}</button>`)
     .join('');
 }
 
@@ -724,15 +1072,17 @@ $('#langs').addEventListener('click', (e) => {
 });
 
 /* Dil değişince statik metinler i18n tarafından yenilenir; JS ile üretilen
-   içerikleri burada yeniden çiziyoruz. */
+   içerikleri burada yeniden çiziyoruz. Diğer betikler kendi bölümlerini çizer. */
 document.addEventListener('languagechange', () => {
   renderLangSwitcher();
   applyModifierKeyLabels();
   applyDropLabel();
   renderVault();
-  renderRules();
+  renderMaskOutput();
   runPreview();
+  updateChipsOverflow();
   $('#restoreInput').dispatchEvent(new Event('input'));
+  moveNavBar();
 });
 
 /* Sürükle-bırak katmanının metni CSS'te content: attr(...) ile okunur. */
@@ -756,6 +1106,14 @@ applyStaticTranslations();
 applyModifierKeyLabels();
 applyDropLabel();
 renderLangSwitcher();
+$('#relToggle').checked = prefs.get('relations') === '1';
+$('#restoreInputMeta').textContent = t('restore.tokensFound', { n: 0 });
+moveNavBar();
 
-refreshCounts();
-loadRules();
+// Kural ve tip yükleyicileri sonraki betiklerde tanımlı; hepsi yüklenince başlat.
+document.addEventListener('DOMContentLoaded', () => {
+  refreshCounts();
+  loadTypes();
+  loadRules();
+  moveNavBar();
+});
