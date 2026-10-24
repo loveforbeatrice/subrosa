@@ -6,12 +6,6 @@
       "runtimeExecutable": "venv/bin/uvicorn",
       "runtimeArgs": ["server:app", "--port", "8600"],
       "port": 8600
-    },
-    {
-      "name": "scraper",
-      "runtimeExecutable": "venv/bin/uvicorn",
-      "runtimeArgs": ["app:app", "--app-dir", "scraper", "--host", "127.0.0.1", "--port", "8610"],
-      "port": 8610
     }
   ]
 }
